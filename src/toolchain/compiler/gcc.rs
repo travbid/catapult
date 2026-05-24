@@ -1,4 +1,9 @@
-use super::{Compiler, ExeLinker};
+use super::{
+	Compiler, //
+	CppModulesCapability,
+	ExeLinker,
+	ScanDeps,
+};
 
 pub(crate) struct Gcc {
 	pub(super) cmd: Vec<String>,
@@ -41,6 +46,7 @@ impl Compiler for Gcc {
 		match std {
 			"11" => Ok("-std=c11".to_owned()),
 			"17" => Ok("-std=c17".to_owned()),
+			"23" => Ok("-std=c23".to_owned()),
 			_ => Err(format!("C standard not supported by compiler: {std}")),
 		}
 	}
@@ -62,6 +68,27 @@ impl Compiler for Gcc {
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
 		Some("-fPIE".to_owned())
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
+		let compiler_path = std::path::PathBuf::from(self.cmd.first().unwrap());
+		let scan_deps_path = compiler_path.to_string_lossy().to_string();
+		Some(CppModulesCapability {
+			scan_deps: ScanDeps::Integrated {
+				compiler_cmd: vec![
+					scan_deps_path,
+					"-M".to_owned(),
+					"-fdeps-format=p1689r5".to_owned(), //"--compile-std-module".to_owned()
+				],
+				format_arg: "-fdeps-file=".to_owned(),
+			},
+			precompile_flag: None,
+			modules_flag: Some(vec![
+				"-fmodules".to_owned(), //"--compile-std-module".to_owned()
+			]),
+			module_file_flags: "".to_owned(),
+			bmi_extension: ".gcm".to_owned(),
+		})
 	}
 }
 

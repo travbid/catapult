@@ -12,6 +12,43 @@ const GCC_ID: &str = "gcc version ";
 const NASM_ID: &str = "NASM version ";
 const TARGET_PREFIX: &str = "Target: ";
 
+pub(crate) enum ScanDeps {
+	External {
+		driver_cmd: Vec<String>,
+		compiler_cmd: Vec<String>,
+	},
+	Integrated {
+		compiler_cmd: Vec<String>,
+		format_arg: String,
+	},
+}
+
+pub struct CppModulesCapability {
+	pub scan_deps: ScanDeps,
+	pub modules_flag: Option<Vec<String>>,
+	pub precompile_flag: Option<String>,
+	pub module_file_flags: String,
+	pub bmi_extension: String,
+}
+
+impl CppModulesCapability {
+	pub fn scan_deps_cmd(&self, out_file: &str) -> Vec<String> {
+		match &self.scan_deps {
+			ScanDeps::External { driver_cmd, compiler_cmd } => driver_cmd
+				.iter()
+				.cloned()
+				.chain([out_file.to_owned(), "--".to_owned()])
+				.chain(compiler_cmd.iter().cloned())
+				.collect(),
+			ScanDeps::Integrated { compiler_cmd, format_arg } => {
+				let mut command = compiler_cmd.clone();
+				command.push(format_arg.clone() + out_file);
+				command
+			}
+		}
+	}
+}
+
 pub trait Assembler {
 	fn id(&self) -> String;
 	fn version(&self) -> String;
@@ -33,6 +70,8 @@ pub trait Compiler {
 	fn cpp_std_flag(&self, std: &str) -> Result<String, String>;
 	fn position_independent_code_flag(&self) -> Option<String>;
 	fn position_independent_executable_flag(&self) -> Option<String>;
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability>;
 }
 
 pub trait StaticLinker {

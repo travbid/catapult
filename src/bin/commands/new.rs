@@ -8,7 +8,6 @@ pub(crate) fn handle_new_command(matches: &ArgMatches) -> Result<(), ()> {
 	let is_lib = matches.get_flag("lib");
 	let project_path = matches.get_one::<String>("path");
 
-	// Default to binary if neither bin nor lib is specified
 	let project_type = if is_lib {
 		"library"
 	} else if is_bin {

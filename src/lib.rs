@@ -2,7 +2,7 @@ mod executable;
 pub mod generator;
 mod interface_library;
 pub mod link_type;
-mod misc;
+pub mod misc;
 mod object_library;
 pub mod project;
 mod shared_library;
@@ -106,6 +106,7 @@ pub struct GlobalOptions {
 
 fn read_manifest(src_dir: &Path) -> Result<Manifest, anyhow::Error> {
 	let manifest_path = src_dir.join(CATAPULT_TOML);
+	log::debug!("Reading manifest from {}, pwd:{}", manifest_path.display(), std::env::current_dir()?.display());
 	let catapult_toml = match fs::read_to_string(&manifest_path) {
 		Ok(x) => x,
 		Err(e) => return err_msg(format!("Error opening {}: {}", manifest_path.display(), e)),
