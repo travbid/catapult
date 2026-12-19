@@ -22,11 +22,12 @@ pub(crate) enum ScanDeps {
 	Integrated {
 		args: Vec<String>,
 		format_arg: String,
+		target_arg: String,
 	},
 }
 
 pub struct CppModulesCapability {
-	pub scan_deps: ScanDeps,
+	pub(crate) scan_deps: ScanDeps,
 	pub modules_flag: Option<Vec<String>>,
 	pub bmi_strategy: CppModuleBmiStrategy,
 	pub std_module_provider: Option<CppStdModuleProvider>,
@@ -35,11 +36,13 @@ pub struct CppModulesCapability {
 pub enum CppModuleBmiStrategy {
 	Precompile {
 		precompile_flag: String,
+		interface_lang_flags: Vec<String>,
 		module_file_flag: String,
 		bmi_extension: String,
 	},
 	CompilerCache {
 		bmi_extension: String,
+		compile_flags: Vec<String>,
 	},
 }
 
@@ -49,21 +52,40 @@ pub enum CppStdModuleProvider {
 }
 
 impl CppModulesCapability {
-	pub fn scan_deps_cmd(&self, scan_deps: &[String], out_file: &str) -> Vec<String> {
+	pub fn scan_deps_cmd(&self, scan_deps: &[String], compiler: &dyn Compiler) -> Vec<String> {
 		match &self.scan_deps {
-			ScanDeps::External { driver_args, compiler_cmd } => scan_deps
-				.iter()
-				.cloned()
-				.chain(driver_args.iter().cloned())
-				.chain([out_file.to_owned(), "--".to_owned()])
-				.chain(compiler_cmd.iter().cloned())
-				.collect(),
-			ScanDeps::Integrated { args, format_arg } => scan_deps
-				.iter()
-				.cloned()
-				.chain(args.iter().cloned())
-				.chain([format_arg.clone() + out_file])
-				.collect(),
+			ScanDeps::External { driver_args, compiler_cmd } => {
+				let mut cmd = Vec::new();
+				cmd.extend(scan_deps.iter().cloned());
+				cmd.extend(driver_args.iter().cloned());
+				cmd.push("$out".to_owned());
+				cmd.push("--".to_owned());
+				cmd.extend(compiler_cmd.iter().cloned());
+				cmd.extend(["$DEFINES".to_owned(), "$INCLUDES".to_owned(), "$FLAGS".to_owned()]);
+				cmd.extend(compiler.depfile_flags("$out", "$DEP_FILE"));
+				cmd.extend([
+					"$LANG_FLAG".to_owned(),
+					compiler.out_flag(),
+					"$OBJ_OUT".to_owned(),
+					"$COMPILE_FLAG".to_owned(),
+					"$in".to_owned(),
+				]);
+				cmd
+			}
+			ScanDeps::Integrated { args, format_arg, target_arg } => {
+				let mut cmd = Vec::new();
+				cmd.extend(scan_deps.iter().cloned());
+				cmd.extend(args.iter().cloned());
+				cmd.push(format_arg.clone() + "$out");
+				cmd.push(target_arg.clone() + "$OBJ_OUT");
+				cmd.extend([
+					"$DEFINES".to_owned(),
+					"$INCLUDES".to_owned(),
+					"$FLAGS".to_owned(),
+					"$in".to_owned(),
+				]);
+				cmd
+			}
 		}
 	}
 }

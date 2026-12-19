@@ -77,14 +77,21 @@ impl Compiler for Gcc {
 			scan_deps: ScanDeps::Integrated {
 				args: vec![
 					"-M".to_owned(),
-					"-fdeps-format=p1689r5".to_owned(), //"--compile-std-module".to_owned()
+					"-MT".to_owned(),
+					"$out".to_owned(),
+					"-MF".to_owned(),
+					"$DEP_FILE".to_owned(),
+					"-fdeps-format=p1689r5".to_owned(),
 				],
 				format_arg: "-fdeps-file=".to_owned(),
+				target_arg: "-fdeps-target=".to_owned(),
 			},
-			modules_flag: Some(vec![
-				"-fmodules".to_owned(), //"--compile-std-module".to_owned()
-			]),
-			bmi_strategy: CppModuleBmiStrategy::CompilerCache { bmi_extension: ".gcm".to_owned() },
+			modules_flag: Some(vec!["-fmodules".to_owned()]),
+			bmi_strategy: CppModuleBmiStrategy::CompilerCache {
+				bmi_extension: ".gcm".to_owned(),
+				// Suppresses GCC's GNU Make `.c++-module` / `.PHONY` depfile rules that Ninja's `deps = gcc` rejects.
+				compile_flags: vec!["-fdeps-format=p1689r5".to_owned()],
+			},
 			std_module_provider: Some(CppStdModuleProvider::GccCompilerGenerated),
 		})
 	}

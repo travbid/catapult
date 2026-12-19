@@ -126,11 +126,17 @@ fn build_cli() -> Command {
 		.subcommand(
 			Command::new("collate")
 				.arg(Arg::new("dd-out").long("dd-out").required(true))
-				// .arg(Arg::new("modmap-out").long("modmap-out").required(true))
-				.arg(Arg::new("dep").long("dep").required(true).num_args(0..))
+				.arg(Arg::new("dep").long("dep").num_args(0..))
+				.arg(Arg::new("transitive-dep").long("transitive-dep").num_args(0..))
 				.arg(
 					Arg::new("provided-module")
 						.long("provided-module")
+						.num_args(1)
+						.action(clap::ArgAction::Append),
+				)
+				.arg(
+					Arg::new("transitive-provided-module")
+						.long("transitive-provided-module")
 						.num_args(1)
 						.action(clap::ArgAction::Append),
 				)
@@ -140,6 +146,7 @@ fn build_cli() -> Command {
 						.num_args(1)
 						.allow_hyphen_values(true),
 				)
+				.arg(Arg::new("gcm-cache-dir").long("gcm-cache-dir").num_args(1))
 				.arg(Arg::new("in").long("in").required(true).num_args(0..)),
 		)
 }

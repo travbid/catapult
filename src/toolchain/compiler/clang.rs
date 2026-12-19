@@ -98,6 +98,7 @@ impl Compiler for Clang {
 			modules_flag: None,
 			bmi_strategy: CppModuleBmiStrategy::Precompile {
 				precompile_flag: "--precompile".to_owned(),
+				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
 				module_file_flag: "-fmodule-file={}={}".to_owned(),
 				bmi_extension: ".pcm".to_owned(),
 			},
@@ -194,7 +195,12 @@ fn detect_cpp_stdlib(cpp_compiler: &Clang, compile_opts: &[String]) -> Result<De
 		.wait_with_output()
 		.map_err(|e| format!("Could not read C++ stdlib probe output: {}", e))?;
 	if !output.status.success() {
-		return Err(format!("C++ stdlib probe failed for \"{}\": {}", cmd.join(" "), output.status));
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		let stderr = stderr.trim();
+		if stderr.is_empty() {
+			return Err(format!("C++ stdlib probe failed for \"{}\": {}", cmd.join(" "), output.status));
+		}
+		return Err(format!("C++ stdlib probe failed for \"{}\" ({}): {}", cmd.join(" "), output.status, stderr));
 	}
 	let stdout = String::from_utf8_lossy(&output.stdout);
 	for line in stdout.lines().map(str::trim) {
@@ -218,7 +224,23 @@ fn find_libcxx_modules_json(cpp_compiler: &Clang, compile_opts: &[String]) -> Re
 		.output()
 		.map_err(|e| format!("Could not query {} with \"{}\": {}", LIBCXX_MODULES_JSON, cmd.join(" "), e))?;
 	if !output.status.success() {
-		return Err(format!("Querying {} failed for \"{}\": {}", LIBCXX_MODULES_JSON, cmd.join(" "), output.status));
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		let stderr = stderr.trim();
+		if stderr.is_empty() {
+			return Err(format!(
+				"Querying {} failed for \"{}\": {}",
+				LIBCXX_MODULES_JSON,
+				cmd.join(" "),
+				output.status
+			));
+		}
+		return Err(format!(
+			"Querying {} failed for \"{}\" ({}): {}",
+			LIBCXX_MODULES_JSON,
+			cmd.join(" "),
+			output.status,
+			stderr
+		));
 	}
 	let raw_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
 	if raw_path.is_empty() || raw_path == LIBCXX_MODULES_JSON {

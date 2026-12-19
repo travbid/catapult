@@ -80,6 +80,7 @@ impl Compiler for Emscripten {
 			modules_flag: None,
 			bmi_strategy: CppModuleBmiStrategy::Precompile {
 				precompile_flag: "--precompile".to_owned(),
+				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
 				module_file_flag: "-fmodule-file={}={}".to_owned(),
 				bmi_extension: ".pcm".to_owned(),
 			},
