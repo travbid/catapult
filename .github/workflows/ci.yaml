@@ -41,6 +41,7 @@ jobs:
     steps:
       - run: >
           sudo apt-get install -y
+          libc++-dev
           llvm
           nasm
           ninja-build
@@ -85,6 +86,7 @@ jobs:
     steps:
       - run: >
           sudo apt-get install -y
+          libc++-dev
           llvm
           nasm
           ninja-build
