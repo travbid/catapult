@@ -3,7 +3,7 @@ mod executable;
 pub mod generator;
 mod interface_library;
 pub mod link_type;
-pub mod misc;
+mod misc;
 mod object_library;
 pub mod project;
 mod shared_library;

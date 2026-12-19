@@ -88,7 +88,6 @@ impl Compiler for Gcc {
 			},
 			modules_flag: Some(vec!["-fmodules".to_owned()]),
 			bmi_strategy: CppModuleBmiStrategy::CompilerCache {
-				bmi_extension: ".gcm".to_owned(),
 				// Suppresses GCC's GNU Make `.c++-module` / `.PHONY` depfile rules that Ninja's `deps = gcc` rejects.
 				compile_flags: vec!["-fdeps-format=p1689r5".to_owned()],
 			},

@@ -64,7 +64,7 @@ fn parse_module_arg(arg: &str, flag: &str) -> Result<(String, String), ()> {
 			Ok((logical_name.to_owned(), value.to_owned()))
 		}
 		_ => {
-			eprintln!("Error: Invalid --{} argument: {}", flag, arg);
+			eprintln!("Error: Invalid collate option argument: --{} {}", flag, arg);
 			Err(())
 		}
 	}

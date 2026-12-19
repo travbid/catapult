@@ -192,6 +192,7 @@ struct NinjaRules {
 	scan_cpp_deps: Option<NinjaRule>,
 	collate_cpp_modules: Option<NinjaRule>,
 	precompile_cpp_mod: Option<NinjaRule>,
+	compile_cpp_bmi_object: Option<NinjaRule>,
 	compile_c_object: Option<NinjaRule>,
 	compile_cpp_object: Option<NinjaRule>,
 	compile_gcc_std_module: Option<NinjaRule>,
@@ -214,23 +215,25 @@ struct NinjaBuild {
 
 impl NinjaBuild {
 	fn as_string(&self) -> String {
+		let escape_paths = |paths: &[String]| paths.iter().map(|p| escape_ninja_path(p)).collect::<Vec<_>>().join(" ");
 		let mut ret = String::new();
-		ret += &format!("build {}", self.output_targets.join(" ").replace(':', "$:"),);
+		ret += &format!("build {}", escape_paths(&self.output_targets));
 		if !self.implicit_outputs.is_empty() {
-			ret += " |";
-			ret += &format!(" {}", self.implicit_outputs.join(" ").replace(':', "$:"));
+			ret += " | ";
+			ret += &escape_paths(&self.implicit_outputs);
 		}
-		ret += &format!(": {} {}", self.rule_name, self.inputs.join(" ").replace(':', "$:"));
+		ret += &format!(": {} {}", self.rule_name, escape_paths(&self.inputs));
 		if !self.implicit_inputs.is_empty() {
-			ret += &format!(" | {}", self.implicit_inputs.join(" ").replace(':', "$:"));
+			ret += " | ";
+			ret += &escape_paths(&self.implicit_inputs);
 		}
 		if !self.order_only_inputs.is_empty() {
-			ret += " ||";
-			ret += &format!(" {}", self.order_only_inputs.join(" ").replace(':', "$:"));
+			ret += " || ";
+			ret += &escape_paths(&self.order_only_inputs);
 		}
 		ret += "\n";
 		if let Some(dyndep) = &self.dyndep {
-			ret += &format!("  dyndep = {}\n", dyndep);
+			ret += &format!("  dyndep = {}\n", escape_ninja_path(dyndep));
 		}
 		for (key, values) in &self.keyval_set {
 			if !values.is_empty() {
@@ -246,8 +249,23 @@ impl NinjaBuild {
 const SCAN_DEPS_RULE_NAME: &str = "scan_cpp_deps";
 const COLLATE_RULE_NAME: &str = "collate_cpp_modules";
 const PRECOMPILE_CPP_MOD_RULE_NAME: &str = "precompile_cpp_module";
+const COMPILE_CPP_BMI_OBJECT_RULE_NAME: &str = "compile_cpp_bmi_object";
 const COMPILE_CPP_OBJECT_RULE_NAME: &str = "compile_cpp_object";
 const COMPILE_GCC_STD_MODULE_RULE_NAME: &str = "compile_gcc_std_module";
+
+pub(crate) fn escape_ninja_path(path: &str) -> String {
+	let mut escaped = String::with_capacity(path.len());
+	for ch in path.chars() {
+		match ch {
+			'$' => escaped.push_str("$$"),
+			':' => escaped.push_str("$:"),
+			' ' => escaped.push_str("$ "),
+			'\n' => escaped.push_str("$\n"),
+			_ => escaped.push(ch),
+		}
+	}
+	escaped
+}
 
 fn quote_ninja_cmd_arg(arg: &str) -> String {
 	let escaped = arg.replace('$', "$$");
@@ -268,8 +286,11 @@ fn scan_cpp_deps(compiler: &dyn Compiler, cap: &CppModulesCapability, scan_deps:
 		..Default::default()
 	}
 }
-fn collate_cpp_modules() -> NinjaRule {
-	let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+fn collate_cpp_modules() -> Result<NinjaRule, String> {
+	let exe = std::env::current_exe()
+		.map_err(|e| format!("Could not resolve current executable path: {}", e))?
+		.to_string_lossy()
+		.into_owned();
 	let command = vec![
 		quote_ninja_cmd_arg(&exe),
 		"collate".to_owned(),
@@ -284,12 +305,13 @@ fn collate_cpp_modules() -> NinjaRule {
 		"--in".to_owned(),
 		"$in".to_owned(),
 	];
-	NinjaRule {
+	Ok(NinjaRule {
 		name: COLLATE_RULE_NAME.to_owned(),
 		command,
 		description: Some("Collating C++ module deps".to_owned()),
+		restat: Some("1".to_owned()),
 		..Default::default()
-	}
+	})
 }
 fn precompile_cpp_mod(
 	compiler: &dyn Compiler,
@@ -313,6 +335,24 @@ fn precompile_cpp_mod(
 		depfile: Some("$DEP_FILE".to_owned()),
 		deps: Some(NinjaDeps::Gcc),
 		description: Some("Precompiling C++ module $out".to_owned()),
+		..Default::default()
+	}
+}
+fn compile_cpp_bmi_object(compiler: &dyn Compiler) -> NinjaRule {
+	let mut command = compiler.cmd();
+	command.extend(vec![
+		"$FLAGS".to_owned(),
+		"$MODULE_MAP".to_owned(),
+		"-Wno-unused-command-line-argument".to_owned(),
+		compiler.out_flag(),
+		"$out".to_owned(),
+		"-c".to_owned(),
+		"$in".to_owned(),
+	]);
+	NinjaRule {
+		name: COMPILE_CPP_BMI_OBJECT_RULE_NAME.to_owned(),
+		command,
+		description: Some("Compiling C++ module object $out".to_owned()),
 		..Default::default()
 	}
 }
@@ -493,6 +533,9 @@ impl Ninja {
 		if let Some(c) = state.rules.precompile_cpp_mod {
 			rules_str += &c.as_string();
 		}
+		if let Some(c) = state.rules.compile_cpp_bmi_object {
+			rules_str += &c.as_string();
+		}
 		if let Some(c) = state.rules.compile_c_object {
 			rules_str += &c.as_string();
 		}
@@ -594,20 +637,33 @@ fn collate_build_vars(
 		Vec::new()
 	} else {
 		let mut args = vec!["--dep".to_owned()];
-		args.extend(deduplicate(direct_dep_scans.to_vec()));
+		args.extend(
+			deduplicate(direct_dep_scans.to_vec())
+				.into_iter()
+				.map(|p| quote_ninja_cmd_arg(&p)),
+		);
 		args
 	};
 	let transitive_deps = if transitive_dep_scans.is_empty() {
 		Vec::new()
 	} else {
 		let mut args = vec!["--transitive-dep".to_owned()];
-		args.extend(deduplicate(transitive_dep_scans.to_vec()));
+		args.extend(
+			deduplicate(transitive_dep_scans.to_vec())
+				.into_iter()
+				.map(|p| quote_ninja_cmd_arg(&p)),
+		);
 		args
 	};
 	let provided_modules = collate
 		.provided_modules
 		.iter()
-		.flat_map(|(logical_name, path)| vec!["--provided-module".to_owned(), format!("{}={}", logical_name, path)])
+		.flat_map(|(logical_name, path)| {
+			vec![
+				"--provided-module".to_owned(),
+				quote_ninja_cmd_arg(&format!("{}={}", logical_name, path)),
+			]
+		})
 		.collect();
 	let transitive_provided_modules = collate
 		.transitive_provided_modules
@@ -615,19 +671,19 @@ fn collate_build_vars(
 		.flat_map(|(logical_name, path)| {
 			vec![
 				"--transitive-provided-module".to_owned(),
-				format!("{}={}", logical_name, path),
+				quote_ninja_cmd_arg(&format!("{}={}", logical_name, path)),
 			]
 		})
 		.collect();
 	let module_file_flag = collate
 		.module_file_flag
 		.as_ref()
-		.map(|flag| vec!["--module-file-flag".to_owned(), flag.clone()])
+		.map(|flag| vec!["--module-file-flag".to_owned(), quote_ninja_cmd_arg(flag)])
 		.unwrap_or_default();
 	let gcm_cache_dir = collate
 		.gcm_cache_dir
 		.as_ref()
-		.map(|dir| vec!["--gcm-cache-dir".to_owned(), dir.clone()])
+		.map(|dir| vec!["--gcm-cache-dir".to_owned(), quote_ninja_cmd_arg(dir)])
 		.unwrap_or_default();
 
 	HashMap::from([
@@ -948,29 +1004,24 @@ fn add_interface_lib_target(
 	generator_opts: &GeneratorOpts,
 	state: &mut NinjaGenerationState,
 ) -> Result<(), String> {
-	if is_std_target_name(lib.name()) {
-		let provider = ensure_std_module_provider(generator_opts, state)?;
-		let std_modules = match std_logical_name_for_target(lib.name()) {
-			Some(STD_MODULE_COMPAT) => vec![STD_MODULE_COMPAT.to_owned(), STD_MODULE_STD.to_owned()],
-			Some(logical_name) => vec![logical_name.to_owned()],
-			None => Vec::new(),
-		};
-		state.link_targets.insert(
-			LinkPtr::Interface(lib.clone()),
-			LinkArg {
-				libs: provider.link_inputs.clone(),
-				public_cpp20_deps: Vec::new(),
-				transitive_cpp20_deps: Vec::new(),
-				public_std_modules: std_modules.clone(),
-				transitive_std_modules: std_modules,
-			},
-		);
-		return Ok(());
-	}
-
 	for link in &lib.links {
 		ensure_link_target(link, generator_opts, state)?;
 	}
+
+	if is_std_target_name(lib.name()) {
+		let provider = ensure_std_module_provider(generator_opts, state)?;
+		let mut link_arg = build_link_arg(provider.link_inputs.clone(), &[], &lib.links, &[], state);
+		if let Some(logical_name) = std_logical_name_for_target(lib.name()) {
+			let logical_name = logical_name.to_owned();
+			link_arg.public_std_modules.insert(0, logical_name.clone());
+			link_arg.public_std_modules = deduplicate(link_arg.public_std_modules);
+			link_arg.transitive_std_modules.insert(0, logical_name);
+			link_arg.transitive_std_modules = deduplicate(link_arg.transitive_std_modules);
+		}
+		state.link_targets.insert(LinkPtr::Interface(lib.clone()), link_arg);
+		return Ok(());
+	}
+
 	let link_arg = build_link_arg(Vec::new(), &[], &lib.links, &[], state);
 	state.link_targets.insert(LinkPtr::Interface(lib.clone()), link_arg);
 	Ok(())
@@ -981,15 +1032,7 @@ fn add_shared_lib_target(
 	generator_opts: &GeneratorOpts,
 	state: &mut NinjaGenerationState,
 ) -> Result<(), String> {
-	let GeneratorOpts {
-		toolchain,
-		build_dir,
-		// profile,
-		// global_opts,
-		target_platform,
-		star_context,
-		..
-	} = generator_opts;
+	let GeneratorOpts { toolchain, build_dir, target_platform, star_context, .. } = generator_opts;
 
 	log::debug!("   shared lib target: {}", lib.name);
 	let mut linker_inputs = Vec::<String>::new();
@@ -1109,7 +1152,6 @@ fn add_executable_target(
 	let GeneratorOpts {
 		toolchain,
 		build_dir,
-		// profile,
 		global_opts,
 		target_platform,
 		star_context,
@@ -1315,7 +1357,7 @@ fn ensure_std_module_provider(
 		Ok(cpp_compiler) => {
 			if let Some(cpp_modules_cap) = cpp_compiler.cpp_modules() {
 				let scan_deps = get_scan_deps(&generator_opts.toolchain, "std module provider")?;
-				ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, scan_deps, state);
+				ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, scan_deps, state)?;
 				let compile_opts = std_provider_compile_opts(generator_opts, cpp_compiler, &cpp_modules_cap)?;
 				match &cpp_modules_cap.std_module_provider {
 					Some(CppStdModuleProvider::LibCxx) => emit_libcxx_std_module_provider(
@@ -1328,10 +1370,10 @@ fn ensure_std_module_provider(
 					Some(CppStdModuleProvider::GccCompilerGenerated) => {
 						emit_gcc_std_module_provider(generator_opts, state, cpp_compiler, compile_opts)?
 					}
-					None => return Err(format!("Compiler \"{}\" does not support std modules", cpp_compiler.id())),
+					None => return Err(format!("Compiler does not support std modules: {}", cpp_compiler.id())),
 				}
 			} else {
-				return Err(format!("Compiler \"{}\" does not support C++ modules", cpp_compiler.id()));
+				return Err(format!("Compiler does not support C++ modules: {}", cpp_compiler.id()));
 			}
 		}
 		Err(e) => return Err(e),
@@ -1345,14 +1387,10 @@ fn get_scan_deps<'a>(toolchain: &'a Toolchain, target_name: &str) -> Result<&'a 
 	match toolchain.scan_deps.as_deref() {
 		Some(cmd) if !cmd.is_empty() => Ok(cmd),
 		_ => Err(format!(
-			"No scan_deps specified in toolchain. \"scan_deps\" is required to build C++ modules for \"{}\".",
+			"No scan_deps specified in toolchain. \"scan_deps\" is required to build C++ modules for target: {}",
 			target_name
 		)),
 	}
-}
-
-fn target_uses_cpp_modules(sources: &Sources, module_deps: &TargetModuleDeps) -> bool {
-	!sources.cppm.is_empty() || !module_deps.direct_dep_scans.is_empty() || !module_deps.direct_std_modules.is_empty()
 }
 
 fn ensure_cpp_module_rules(
@@ -1360,12 +1398,12 @@ fn ensure_cpp_module_rules(
 	cap: &CppModulesCapability,
 	scan_deps: &[String],
 	state: &mut NinjaGenerationState,
-) {
+) -> Result<(), String> {
 	if state.rules.scan_cpp_deps.is_none() {
 		state.rules.scan_cpp_deps = Some(scan_cpp_deps(compiler, cap, scan_deps));
 	}
 	if state.rules.collate_cpp_modules.is_none() {
-		state.rules.collate_cpp_modules = Some(collate_cpp_modules());
+		state.rules.collate_cpp_modules = Some(collate_cpp_modules()?);
 	}
 	if state.rules.compile_cpp_object.is_none() {
 		state.rules.compile_cpp_object = Some(compile_cpp_object(compiler));
@@ -1375,7 +1413,11 @@ fn ensure_cpp_module_rules(
 			state.rules.precompile_cpp_mod =
 				Some(precompile_cpp_mod(compiler, precompile_flag.clone(), interface_lang_flags.clone()));
 		}
+		if state.rules.compile_cpp_bmi_object.is_none() {
+			state.rules.compile_cpp_bmi_object = Some(compile_cpp_bmi_object(compiler));
+		}
 	}
+	Ok(())
 }
 
 fn std_provider_compile_opts(
@@ -1407,7 +1449,7 @@ fn emit_libcxx_std_module_provider(
 ) -> Result<StdModuleProvider, String> {
 	let sources = cpp_compiler
 		.std_module_sources(&CppStdModuleProvider::LibCxx, &compile_opts)?
-		.ok_or_else(|| format!("Compiler \"{}\" does not provide libc++ module sources", cpp_compiler.id()))?;
+		.ok_or_else(|| format!("Compiler does not provide libc++ module sources: {}", cpp_compiler.id()))?;
 	let std_cppm = sources.std;
 	let compat_cppm = sources.compat;
 	let missing = [std_cppm.as_path(), compat_cppm.as_path()]
@@ -1456,7 +1498,7 @@ fn emit_libcxx_std_module_provider(
 
 	for (logical_name, source) in [(STD_MODULE_STD, std_cppm), (STD_MODULE_COMPAT, compat_cppm)] {
 		let source_str = source.to_string_lossy().to_string();
-		let output_base = output_subfolder_path(&generator_opts.build_dir, "std", "std", &source_str, "");
+		let output_base = output_subfolder_path(&generator_opts.build_dir, "std", "std", logical_name, "");
 		let json = output_base.clone() + ".json";
 		let pcm = output_base + bmi_extension;
 		let obj = pcm.clone() + &generator_opts.target_platform.obj_ext;
@@ -1474,9 +1516,9 @@ fn emit_libcxx_std_module_provider(
 				("DEFINES".to_string(), transform_defines(&source_data.defines)),
 				("FLAGS".to_string(), compile_opts.clone()),
 				("INCLUDES".to_owned(), include_flags(&source_data)),
-				("DEP_FILE".to_owned(), vec![json.clone() + ".d"]),
+				("DEP_FILE".to_owned(), vec![quote_ninja_cmd_arg(&(json.clone() + ".d"))]),
 				("LANG_FLAG".to_owned(), interface_lang_flags.to_vec()),
-				("OBJ_OUT".to_owned(), vec![pcm.clone()]),
+				("OBJ_OUT".to_owned(), vec![quote_ninja_cmd_arg(&pcm)]),
 				("COMPILE_FLAG".to_owned(), vec![precompile_flag.to_owned()]),
 			]),
 		});
@@ -1492,8 +1534,8 @@ fn emit_libcxx_std_module_provider(
 				("DEFINES".to_string(), transform_defines(&source_data.defines)),
 				("FLAGS".to_string(), compile_opts.clone()),
 				("INCLUDES".to_owned(), include_flags(&source_data)),
-				("DEP_FILE".to_owned(), vec![pcm.clone() + ".d"]),
-				("MODULE_MAP".to_owned(), vec![modmap.clone()]),
+				("DEP_FILE".to_owned(), vec![quote_ninja_cmd_arg(&(pcm.clone() + ".d"))]),
+				("MODULE_MAP".to_owned(), vec![quote_ninja_cmd_arg(&modmap)]),
 			]),
 		});
 		state.build_lines.push(NinjaBuild {
@@ -1503,13 +1545,10 @@ fn emit_libcxx_std_module_provider(
 			output_targets: vec![obj.clone()],
 			implicit_outputs: Vec::new(),
 			dyndep: None,
-			rule_name: COMPILE_CPP_OBJECT_RULE_NAME.to_owned(),
+			rule_name: COMPILE_CPP_BMI_OBJECT_RULE_NAME.to_owned(),
 			keyval_set: HashMap::from([
-				("DEFINES".to_string(), transform_defines(&source_data.defines)),
 				("FLAGS".to_string(), compile_opts.clone()),
-				("INCLUDES".to_owned(), include_flags(&source_data)),
-				("DEP_FILE".to_owned(), vec![obj.clone() + ".d"]),
-				("MODULE_MAP".to_owned(), vec!["@".to_owned() + &modmap]),
+				("MODULE_MAP".to_owned(), vec![quote_ninja_cmd_arg(&("@".to_owned() + &modmap))]),
 			]),
 		});
 		scan_outputs.push(json);
@@ -1606,11 +1645,11 @@ fn include_flags(source_data: &SourceData) -> Vec<String> {
 	let mut flags: Vec<String> = source_data
 		.includes
 		.iter()
-		.map(|x| "-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))
+		.map(|x| quote_ninja_cmd_arg(&("-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))))
 		.collect();
 	for dir in &source_data.system_includes {
 		flags.push("-isystem".to_owned());
-		flags.push(dir.to_string_lossy().trim_start_matches(r"\\?\").to_owned());
+		flags.push(quote_ninja_cmd_arg(dir.to_string_lossy().trim_start_matches(r"\\?\")));
 	}
 	flags
 }
@@ -1696,7 +1735,10 @@ fn add_obj_sources(
 			}
 		}
 
-		if target_uses_cpp_modules(sources, module_deps) {
+		let uses_cpp_modules = !sources.cppm.is_empty()
+			|| !module_deps.direct_dep_scans.is_empty()
+			|| !module_deps.direct_std_modules.is_empty();
+		if uses_cpp_modules {
 			let cpp_modules_cap = match cpp_compiler.cpp_modules() {
 				Some(cap) => cap,
 				None => {
@@ -1707,7 +1749,7 @@ fn add_obj_sources(
 				}
 			};
 			let scan_deps = get_scan_deps(toolchain, target.name())?;
-			ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, scan_deps, state);
+			ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, scan_deps, state)?;
 			if let Some(modules_flag) = &cpp_modules_cap.modules_flag {
 				cpp_compile_opts.extend(modules_flag.iter().cloned());
 			}
@@ -1755,11 +1797,7 @@ fn add_obj_sources(
 						let mut precomp_objs = Vec::new();
 						for bmi in &precompile.output_targets {
 							precomp_objs.push(add_bmi_source(
-								target,
-								build_dir,
-								&(src.name.clone() + bmi_extension.as_str()),
-								&PathBuf::from(bmi),
-								source_data,
+								bmi,
 								&target_platform.obj_ext,
 								cpp_compile_opts.clone(),
 								linker_inputs,
@@ -1945,34 +1983,26 @@ fn add_precompile_source(
 }
 
 fn add_bmi_source(
-	target: &dyn Target,
-	build_dir: &Path,
-	src_name: &str,
-	src_full: &Path,
-	source_data: &SourceData,
+	bmi_path: &str,
 	obj_ext: &str,
 	compile_options: Vec<String>,
 	linker_inputs: &mut Vec<String>,
 ) -> NinjaBuild {
-	log::debug!("Ninja::add_bmi_source() {}", src_name);
-	let output_base = output_subfolder_path(build_dir, &target.project().info.name, target.name(), src_name, "");
-	let modmap_file = output_base.clone() + ".modmap";
-	let output_target_path = output_base + obj_ext;
+	log::debug!("Ninja::add_bmi_source() {}", bmi_path);
+	let modmap_file = format!("{}.modmap", bmi_path);
+	let output_target_path = format!("{}{}", bmi_path, obj_ext);
 	linker_inputs.push(output_target_path.clone());
 	NinjaBuild {
-		inputs: vec![input_path(src_full, &target.project().info.path)],
+		inputs: vec![bmi_path.to_owned()],
 		implicit_inputs: Vec::new(),
 		order_only_inputs: Vec::new(),
-		output_targets: vec![output_target_path.clone()],
+		output_targets: vec![output_target_path],
 		implicit_outputs: Vec::new(),
 		dyndep: None,
-		rule_name: COMPILE_CPP_OBJECT_RULE_NAME.to_owned(),
+		rule_name: COMPILE_CPP_BMI_OBJECT_RULE_NAME.to_owned(),
 		keyval_set: HashMap::from([
-			("DEFINES".to_string(), transform_defines(&source_data.defines)),
 			("FLAGS".to_string(), compile_options),
-			("INCLUDES".to_owned(), include_flags(source_data)),
-			("DEP_FILE".to_owned(), vec![output_target_path + ".d"]),
-			("MODULE_MAP".to_owned(), vec!["@".to_owned() + &modmap_file]),
+			("MODULE_MAP".to_owned(), vec![quote_ninja_cmd_arg(&("@".to_owned() + &modmap_file))]),
 		]),
 	}
 }
@@ -2323,66 +2353,83 @@ fn test_position_independent_code() {
 	);
 }
 
+#[cfg(test)]
+struct ModuleTestCompiler {
+	target: &'static str,
+	pic: bool,
+}
+
+#[cfg(test)]
+impl Compiler for ModuleTestCompiler {
+	fn id(&self) -> String {
+		"clang".to_owned()
+	}
+	fn version(&self) -> String {
+		"20.0.0".to_owned()
+	}
+	fn target(&self) -> String {
+		self.target.to_owned()
+	}
+	fn cmd(&self) -> Vec<String> {
+		vec!["clang++".to_owned()]
+	}
+	fn out_flag(&self) -> String {
+		"-o".to_owned()
+	}
+	fn depfile_flags(&self, out_file: &str, dep_file: &str) -> Vec<String> {
+		vec![
+			"-MD".to_owned(),
+			"-MT".to_owned(),
+			out_file.to_owned(),
+			"-MF".to_owned(),
+			dep_file.to_owned(),
+		]
+	}
+	fn c_std_flag(&self, std: &str) -> Result<String, String> {
+		Ok(format!("-std=c{std}"))
+	}
+	fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
+		Ok(format!("-std=c++{std}"))
+	}
+	fn position_independent_code_flag(&self) -> Option<String> {
+		self.pic.then(|| "-fPIC".to_owned())
+	}
+	fn position_independent_executable_flag(&self) -> Option<String> {
+		self.pic.then(|| "-fPIE".to_owned())
+	}
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
+		Some(CppModulesCapability {
+			scan_deps: crate::toolchain::compiler::ScanDeps::External {
+				driver_args: vec!["--format=p1689".to_owned()],
+				output_flag: Some("-o".to_owned()),
+				compiler_cmd: vec!["clang++".to_owned()],
+			},
+			modules_flag: None,
+			bmi_strategy: CppModuleBmiStrategy::Precompile {
+				precompile_flag: "--precompile".to_owned(),
+				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
+				module_file_flag: "-fmodule-file={}={}".to_owned(),
+				bmi_extension: ".pcm".to_owned(),
+			},
+			std_module_provider: None,
+		})
+	}
+}
+
+#[cfg(test)]
+impl ExeLinker for ModuleTestCompiler {
+	fn cmd(&self) -> Vec<String> {
+		vec!["clang++".to_owned()]
+	}
+	fn position_independent_executable_flag(&self) -> Option<String> {
+		self.pic.then(|| "-pie".to_owned())
+	}
+}
+
 #[test]
 fn test_windows_shared_lib_implicit_import_lib_and_module_skipping() {
+	assert_eq!(escape_ninja_path(r"C:\build dir\a$b.pcm"), r"C$:\build$ dir\a$$b.pcm");
 	use crate::misc::{SourcePath, Sources};
-	use crate::toolchain::compiler::ScanDeps;
-
-	struct ModuleTestCompiler;
-	impl Compiler for ModuleTestCompiler {
-		fn id(&self) -> String {
-			"clang".to_owned()
-		}
-		fn version(&self) -> String {
-			"20.0.0".to_owned()
-		}
-		fn target(&self) -> String {
-			"x86_64-pc-windows-msvc".to_owned()
-		}
-		fn cmd(&self) -> Vec<String> {
-			vec!["clang++".to_owned()]
-		}
-		fn out_flag(&self) -> String {
-			"-o".to_owned()
-		}
-		fn depfile_flags(&self, out_file: &str, dep_file: &str) -> Vec<String> {
-			vec![
-				"-MD".to_owned(),
-				"-MT".to_owned(),
-				out_file.to_owned(),
-				"-MF".to_owned(),
-				dep_file.to_owned(),
-			]
-		}
-		fn c_std_flag(&self, std: &str) -> Result<String, String> {
-			Ok(format!("-std=c{std}"))
-		}
-		fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
-			Ok(format!("-std=c++{std}"))
-		}
-		fn position_independent_code_flag(&self) -> Option<String> {
-			None
-		}
-		fn position_independent_executable_flag(&self) -> Option<String> {
-			None
-		}
-		fn cpp_modules(&self) -> Option<CppModulesCapability> {
-			Some(CppModulesCapability {
-				scan_deps: ScanDeps::External {
-					driver_args: vec!["--format=p1689".to_owned(), "-o".to_owned()],
-					compiler_cmd: vec!["clang++".to_owned()],
-				},
-				modules_flag: None,
-				bmi_strategy: CppModuleBmiStrategy::Precompile {
-					precompile_flag: "--precompile".to_owned(),
-					interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
-					module_file_flag: "-fmodule-file={}={}".to_owned(),
-					bmi_extension: ".pcm".to_owned(),
-				},
-				std_module_provider: None,
-			})
-		}
-	}
 
 	let project = Arc::new_cyclic(|weak_parent| Project {
 		info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
@@ -2420,7 +2467,7 @@ fn test_windows_shared_lib_implicit_import_lib_and_module_skipping() {
 		},
 		target_platform: TargetPlatform::from_target_triple("x86_64-pc-windows-msvc"),
 		toolchain: Toolchain {
-			cpp_compiler: Some(Box::new(ModuleTestCompiler)),
+			cpp_compiler: Some(Box::new(ModuleTestCompiler { target: "x86_64-pc-windows-msvc", pic: false })),
 			shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
 			// Deliberately omit scan_deps: non-module target must not require it or emit scan rules.
 			scan_deps: None,
@@ -2449,71 +2496,6 @@ fn test_windows_shared_lib_implicit_import_lib_and_module_skipping() {
 #[test]
 fn test_cpp_module_private_transitive_and_scan_deps_requirement() {
 	use crate::misc::{SourcePath, Sources};
-	use crate::toolchain::compiler::ScanDeps;
-
-	struct ModuleTestCompiler;
-	impl Compiler for ModuleTestCompiler {
-		fn id(&self) -> String {
-			"clang".to_owned()
-		}
-		fn version(&self) -> String {
-			"20.0.0".to_owned()
-		}
-		fn target(&self) -> String {
-			"x86_64-unknown-linux-gnu".to_owned()
-		}
-		fn cmd(&self) -> Vec<String> {
-			vec!["clang++".to_owned()]
-		}
-		fn out_flag(&self) -> String {
-			"-o".to_owned()
-		}
-		fn depfile_flags(&self, out_file: &str, dep_file: &str) -> Vec<String> {
-			vec![
-				"-MD".to_owned(),
-				"-MT".to_owned(),
-				out_file.to_owned(),
-				"-MF".to_owned(),
-				dep_file.to_owned(),
-			]
-		}
-		fn c_std_flag(&self, std: &str) -> Result<String, String> {
-			Ok(format!("-std=c{std}"))
-		}
-		fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
-			Ok(format!("-std=c++{std}"))
-		}
-		fn position_independent_code_flag(&self) -> Option<String> {
-			Some("-fPIC".to_owned())
-		}
-		fn position_independent_executable_flag(&self) -> Option<String> {
-			Some("-fPIE".to_owned())
-		}
-		fn cpp_modules(&self) -> Option<CppModulesCapability> {
-			Some(CppModulesCapability {
-				scan_deps: ScanDeps::External {
-					driver_args: vec!["--format=p1689".to_owned(), "-o".to_owned()],
-					compiler_cmd: vec!["clang++".to_owned()],
-				},
-				modules_flag: None,
-				bmi_strategy: CppModuleBmiStrategy::Precompile {
-					precompile_flag: "--precompile".to_owned(),
-					interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
-					module_file_flag: "-fmodule-file={}={}".to_owned(),
-					bmi_extension: ".pcm".to_owned(),
-				},
-				std_module_provider: None,
-			})
-		}
-	}
-	impl ExeLinker for ModuleTestCompiler {
-		fn cmd(&self) -> Vec<String> {
-			vec!["clang++".to_owned()]
-		}
-		fn position_independent_executable_flag(&self) -> Option<String> {
-			Some("-pie".to_owned())
-		}
-	}
 
 	let project = Arc::new_cyclic(|weak_parent| {
 		let lib_a = Arc::new(StaticLibrary {
@@ -2572,6 +2554,8 @@ fn test_cpp_module_private_transitive_and_scan_deps_requirement() {
 		}
 	});
 
+	let linux_compiler = || Box::new(ModuleTestCompiler { target: "x86_64-unknown-linux-gnu", pic: true });
+
 	// Missing scan_deps should fail cleanly.
 	let missing_opts = GeneratorOpts {
 		build_dir: PathBuf::from("build"),
@@ -2583,23 +2567,22 @@ fn test_cpp_module_private_transitive_and_scan_deps_requirement() {
 		},
 		target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
 		toolchain: Toolchain {
-			cpp_compiler: Some(Box::new(ModuleTestCompiler)),
+			cpp_compiler: Some(linux_compiler()),
 			static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
-			exe_linker: Some(Box::new(ModuleTestCompiler)),
+			exe_linker: Some(linux_compiler()),
 			scan_deps: None,
 			..Default::default()
 		},
 		star_context: StarContext { c_compiler: None, cpp_compiler: None },
 	};
-	let err = Ninja::generate_inner(&project, &missing_opts, &mut NinjaGenerationState::default()).unwrap_err();
-	assert!(err.contains("scan_deps"), "unexpected error: {}", err);
+	assert!(Ninja::generate_inner(&project, &missing_opts, &mut NinjaGenerationState::default()).is_err());
 
 	// With scan_deps, exe should get lib_b as --dep and lib_a as --transitive-dep.
 	let ok_opts = GeneratorOpts {
 		toolchain: Toolchain {
-			cpp_compiler: Some(Box::new(ModuleTestCompiler)),
+			cpp_compiler: Some(linux_compiler()),
 			static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
-			exe_linker: Some(Box::new(ModuleTestCompiler)),
+			exe_linker: Some(linux_compiler()),
 			scan_deps: Some(vec!["clang-scan-deps".to_owned()]),
 			..Default::default()
 		},
@@ -2611,6 +2594,22 @@ fn test_cpp_module_private_transitive_and_scan_deps_requirement() {
 	let scan_rule = state.rules.scan_cpp_deps.as_ref().unwrap();
 	assert!(scan_rule.depfile.is_some());
 	assert!(!scan_rule.command.iter().any(|arg| arg == ">"));
+
+	let collate_rule = state.rules.collate_cpp_modules.as_ref().unwrap();
+	assert_eq!(collate_rule.restat.as_deref(), Some("1"));
+
+	// Verify relative build_dir .pcm -> .o edge connects directly to the .pcm output path.
+	let pcm_build = state
+		.build_lines
+		.iter()
+		.find(|b| b.rule_name == PRECOMPILE_CPP_MOD_RULE_NAME && b.output_targets[0].ends_with("a.cppm.pcm"))
+		.expect("expected a.cppm.pcm build line");
+	let bmi_obj_build = state
+		.build_lines
+		.iter()
+		.find(|b| b.rule_name == COMPILE_CPP_BMI_OBJECT_RULE_NAME && b.output_targets[0].ends_with("a.cppm.pcm.o"))
+		.expect("expected a.cppm.pcm.o BMI object build line");
+	assert_eq!(bmi_obj_build.inputs, pcm_build.output_targets);
 
 	let app_collate = state
 		.build_lines

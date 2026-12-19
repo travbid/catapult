@@ -1,10 +1,4 @@
-use super::{
-	Compiler, //
-	CppModuleBmiStrategy,
-	CppModulesCapability,
-	ExeLinker,
-	ScanDeps,
-};
+use super::{Compiler, CppModuleBmiStrategy, CppModulesCapability, ExeLinker, ScanDeps};
 
 pub(crate) struct Emscripten {
 	pub(super) cmd: Vec<String>,
@@ -74,8 +68,10 @@ impl Compiler for Emscripten {
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		Some(CppModulesCapability {
 			scan_deps: ScanDeps::External {
-				driver_args: vec!["--format=p1689".to_owned(), "-o".to_owned()],
-				compiler_cmd: Compiler::cmd(self),
+				driver_args: vec!["--format=p1689".to_owned()],
+				// emscan-deps.py merges `-o <path>` into `-o<path>`, which clang-scan-deps rejects.
+				output_flag: None,
+				compiler_cmd: self.cmd.clone(),
 			},
 			modules_flag: None,
 			bmi_strategy: CppModuleBmiStrategy::Precompile {

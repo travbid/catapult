@@ -1,6 +1,6 @@
 use std::{
 	fs,
-	io::Write,
+	io::{ErrorKind, Write},
 	path::PathBuf,
 	process::{Command, Stdio},
 };
@@ -92,7 +92,8 @@ impl Compiler for Clang {
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		Some(CppModulesCapability {
 			scan_deps: ScanDeps::External {
-				driver_args: vec!["--format=p1689".to_owned(), "-o".to_owned()],
+				driver_args: vec!["--format=p1689".to_owned()],
+				output_flag: Some("-o".to_owned()),
 				compiler_cmd: Compiler::cmd(self),
 			},
 			modules_flag: None,
@@ -185,11 +186,14 @@ fn detect_cpp_stdlib(cpp_compiler: &Clang, compile_opts: &[String]) -> Result<De
 		.stderr(Stdio::piped());
 	let mut child = command
 		.spawn()
-		.map_err(|e| format!("Could not run C++ stdlib probe \"{}\": {}", cmd.join(" "), e))?;
+		.map_err(|e| format!("Could not run C++ stdlib probe: \"{}\" ({})", cmd.join(" "), e))?;
 	if let Some(mut stdin) = child.stdin.take() {
-		stdin
-			.write_all(STDLIB_PROBE_SRC.as_bytes())
-			.map_err(|e| format!("Could not write C++ stdlib probe stdin: {}", e))?;
+		if let Err(e) = stdin.write_all(STDLIB_PROBE_SRC.as_bytes()) {
+			// Ignore BrokenPipe because the compiler can exit early on bad flags, and wait_with_output surfaces stderr.
+			if e.kind() != ErrorKind::BrokenPipe {
+				return Err(format!("Could not write C++ stdlib probe stdin: {}", e));
+			}
+		}
 	}
 	let output = child
 		.wait_with_output()
@@ -198,9 +202,9 @@ fn detect_cpp_stdlib(cpp_compiler: &Clang, compile_opts: &[String]) -> Result<De
 		let stderr = String::from_utf8_lossy(&output.stderr);
 		let stderr = stderr.trim();
 		if stderr.is_empty() {
-			return Err(format!("C++ stdlib probe failed for \"{}\": {}", cmd.join(" "), output.status));
+			return Err(format!("C++ stdlib probe failed: \"{}\" ({})", cmd.join(" "), output.status));
 		}
-		return Err(format!("C++ stdlib probe failed for \"{}\" ({}): {}", cmd.join(" "), output.status, stderr));
+		return Err(format!("C++ stdlib probe failed: \"{}\" ({}): {}", cmd.join(" "), output.status, stderr));
 	}
 	let stdout = String::from_utf8_lossy(&output.stdout);
 	for line in stdout.lines().map(str::trim) {
@@ -222,20 +226,27 @@ fn find_libcxx_modules_json(cpp_compiler: &Clang, compile_opts: &[String]) -> Re
 		.args(compile_opts)
 		.arg(format!("-print-file-name={}", LIBCXX_MODULES_JSON))
 		.output()
-		.map_err(|e| format!("Could not query {} with \"{}\": {}", LIBCXX_MODULES_JSON, cmd.join(" "), e))?;
+		.map_err(|e| {
+			format!(
+				"Could not query stdlib modules manifest: {} via \"{}\" ({})",
+				LIBCXX_MODULES_JSON,
+				cmd.join(" "),
+				e
+			)
+		})?;
 	if !output.status.success() {
 		let stderr = String::from_utf8_lossy(&output.stderr);
 		let stderr = stderr.trim();
 		if stderr.is_empty() {
 			return Err(format!(
-				"Querying {} failed for \"{}\": {}",
+				"Stdlib modules manifest query failed: {} via \"{}\" ({})",
 				LIBCXX_MODULES_JSON,
 				cmd.join(" "),
 				output.status
 			));
 		}
 		return Err(format!(
-			"Querying {} failed for \"{}\" ({}): {}",
+			"Stdlib modules manifest query failed: {} via \"{}\" ({}): {}",
 			LIBCXX_MODULES_JSON,
 			cmd.join(" "),
 			output.status,
@@ -244,7 +255,11 @@ fn find_libcxx_modules_json(cpp_compiler: &Clang, compile_opts: &[String]) -> Re
 	}
 	let raw_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
 	if raw_path.is_empty() || raw_path == LIBCXX_MODULES_JSON {
-		return Err(format!("Could not find {} with \"{}\"", LIBCXX_MODULES_JSON, cmd.join(" ")));
+		return Err(format!(
+			"Could not find stdlib modules manifest: {} via \"{}\"",
+			LIBCXX_MODULES_JSON,
+			cmd.join(" ")
+		));
 	}
 	let path = PathBuf::from(raw_path);
 	Ok(fs::canonicalize(&path).unwrap_or(path))

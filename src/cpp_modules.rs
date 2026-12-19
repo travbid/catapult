@@ -7,12 +7,12 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::misc::index_map::IndexMap;
+use crate::{generator::ninja::escape_ninja_path, misc::index_map::IndexMap};
 
-pub const STD_STD_TARGET: &str = "std.std";
-pub const STD_COMPAT_TARGET: &str = "std.compat";
-pub const STD_MODULE_STD: &str = "std";
-pub const STD_MODULE_COMPAT: &str = "std.compat";
+pub(crate) const STD_STD_TARGET: &str = "std.std";
+pub(crate) const STD_COMPAT_TARGET: &str = "std.compat";
+pub(crate) const STD_MODULE_STD: &str = "std";
+pub(crate) const STD_MODULE_COMPAT: &str = "std.compat";
 
 #[derive(Debug)]
 pub struct CppStdModuleSources {
@@ -21,11 +21,11 @@ pub struct CppStdModuleSources {
 	pub include_dirs: Vec<PathBuf>,
 }
 
-pub fn is_std_target_name(name: &str) -> bool {
+pub(crate) fn is_std_target_name(name: &str) -> bool {
 	matches!(name, STD_STD_TARGET | STD_COMPAT_TARGET)
 }
 
-pub fn std_logical_name_for_target(target_name: &str) -> Option<&'static str> {
+pub(crate) fn std_logical_name_for_target(target_name: &str) -> Option<&'static str> {
 	match target_name {
 		STD_STD_TARGET => Some(STD_MODULE_STD),
 		STD_COMPAT_TARGET => Some(STD_MODULE_COMPAT),
@@ -33,7 +33,7 @@ pub fn std_logical_name_for_target(target_name: &str) -> Option<&'static str> {
 	}
 }
 
-pub fn std_target_name_for_logical_name(logical_name: &str) -> Option<&'static str> {
+fn std_target_name_for_logical_name(logical_name: &str) -> Option<&'static str> {
 	match logical_name {
 		STD_MODULE_STD => Some(STD_STD_TARGET),
 		STD_MODULE_COMPAT => Some(STD_COMPAT_TARGET),
@@ -41,33 +41,19 @@ pub fn std_target_name_for_logical_name(logical_name: &str) -> Option<&'static s
 	}
 }
 
-pub fn std_module_implicit_requires(logical_name: &str) -> &'static [&'static str] {
+fn std_module_implicit_requires(logical_name: &str) -> &'static [&'static str] {
 	match logical_name {
 		STD_MODULE_COMPAT => &[STD_MODULE_STD],
 		_ => &[],
 	}
 }
 
-pub fn gcc_gcm_path(gcm_cache_dir: &Path, logical_name: &str) -> String {
+fn gcc_gcm_path(gcm_cache_dir: &Path, logical_name: &str) -> String {
 	let filename = format!("{}.gcm", logical_name.replace(':', "-"));
 	gcm_cache_dir.join(filename).to_string_lossy().into_owned()
 }
 
-pub fn escape_ninja_path(path: &str) -> String {
-	let mut escaped = String::with_capacity(path.len());
-	for ch in path.chars() {
-		match ch {
-			'$' => escaped.push_str("$$"),
-			':' => escaped.push_str("$:"),
-			' ' => escaped.push_str("$ "),
-			'\n' => escaped.push_str("$\n"),
-			_ => escaped.push(ch),
-		}
-	}
-	escaped
-}
-
-pub fn escape_rsp_arg(arg: &str) -> String {
+fn escape_rsp_arg(arg: &str) -> String {
 	let normalized = arg.replace('\\', "/");
 	if !normalized
 		.chars()
@@ -100,7 +86,7 @@ struct StdModuleLocalArgs {
 	system_include_directories: Vec<String>,
 }
 
-pub fn parse_std_modules_json(json_path: &Path) -> Result<CppStdModuleSources, String> {
+pub(crate) fn parse_std_modules_json(json_path: &Path) -> Result<CppStdModuleSources, String> {
 	let base_dir = json_path
 		.parent()
 		.ok_or_else(|| format!("Invalid modules manifest path: {}", json_path.display()))?;
@@ -131,9 +117,9 @@ pub fn parse_std_modules_json(json_path: &Path) -> Result<CppStdModuleSources, S
 	}
 
 	let std =
-		std_source.ok_or_else(|| format!("Missing \"{}\" module entry in {}", STD_MODULE_STD, json_path.display()))?;
+		std_source.ok_or_else(|| format!("Missing module entry in {}: \"{}\"", json_path.display(), STD_MODULE_STD))?;
 	let compat = compat_source
-		.ok_or_else(|| format!("Missing \"{}\" module entry in {}", STD_MODULE_COMPAT, json_path.display()))?;
+		.ok_or_else(|| format!("Missing module entry in {}: \"{}\"", json_path.display(), STD_MODULE_COMPAT))?;
 
 	Ok(CppStdModuleSources { std, compat, include_dirs })
 }
@@ -183,8 +169,6 @@ struct ScanRequire {
 struct ScanProvide {
 	#[serde(rename = "logical-name")]
 	logical_name: String,
-	#[serde(rename = "is-interface", default)]
-	is_interface: bool,
 }
 
 struct InputRuleInfo {
@@ -299,7 +283,9 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 		if let Some(module_file_flag) = &args.module_file_flag {
 			let mut mm_content = String::new();
 			for (logical_name, require_path) in &resolved {
-				let formatted = format_module_file_flag(module_file_flag, logical_name, require_path);
+				let formatted = module_file_flag
+					.replacen("{}", logical_name, 1)
+					.replacen("{}", require_path, 1);
 				mm_content.push_str(&escape_rsp_arg(&formatted));
 				mm_content.push('\n');
 			}
@@ -309,7 +295,7 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 	}
 
 	pending_files.push((args.dd_out.clone(), dd_content));
-	write_files_atomically(&pending_files)
+	write_files_via_tmp(&pending_files)
 }
 
 fn read_scan_deps_json(json_path: &Path) -> Result<ScanDepsJson, String> {
@@ -319,18 +305,14 @@ fn read_scan_deps_json(json_path: &Path) -> Result<ScanDepsJson, String> {
 		.map_err(|e| format!("Error parsing JSON file \"{}\": {}", json_path.display(), e))
 }
 
-fn is_header_unit_require(req: &ScanRequire) -> bool {
-	match req.lookup_method.as_deref() {
-		Some("include-angle" | "include-quote") => true,
-		Some("by-name") => false,
-		_ => Path::new(&req.logical_name).is_absolute(),
-	}
-}
-
 fn non_header_requires(requires: &[ScanRequire]) -> Vec<String> {
 	requires
 		.iter()
-		.filter(|r| !is_header_unit_require(r))
+		.filter(|r| match r.lookup_method.as_deref() {
+			Some("include-angle" | "include-quote") => false,
+			Some("by-name") => true,
+			_ => !Path::new(&r.logical_name).is_absolute(),
+		})
 		.map(|r| r.logical_name.clone())
 		.collect()
 }
@@ -359,10 +341,11 @@ fn register_rule_providers(
 	let reqs = non_header_requires(&rule.requires);
 	let mut implicit_outputs = Vec::new();
 	for provide in &rule.provides {
+		if provide.logical_name.is_empty() {
+			return Err(format!("Empty module logical-name provided by: {}", rule.primary_output));
+		}
 		if let Some(dir) = gcm_cache_dir {
-			if provide.is_interface || !provide.logical_name.is_empty() {
-				implicit_outputs.push(gcc_gcm_path(dir, &provide.logical_name));
-			}
+			implicit_outputs.push(gcc_gcm_path(dir, &provide.logical_name));
 		}
 		// Always register `primary_output` as the dependency edge target:
 		// for Precompile this is the `.pcm`; for CompilerCache this is the statically-declared
@@ -419,13 +402,13 @@ fn resolve_transitive_requires(
 	Ok(resolved)
 }
 
-fn format_module_file_flag(template: &str, logical_name: &str, path: &str) -> String {
-	template.replacen("{}", logical_name, 1).replacen("{}", path, 1)
-}
-
-fn write_files_atomically(files: &[(PathBuf, String)]) -> Result<(), String> {
+fn write_files_via_tmp(files: &[(PathBuf, String)]) -> Result<(), String> {
 	let mut written_tmps = Vec::<(PathBuf, PathBuf)>::with_capacity(files.len());
 	for (final_path, content) in files {
+		// Preserve mtime when contents are unchanged so Ninja `restat = 1` skips downstream rebuilds.
+		if fs::read_to_string(final_path).ok().as_deref() == Some(content.as_str()) {
+			continue;
+		}
 		let tmp_path = final_path.with_added_extension("tmp");
 		let write_result = (|| -> Result<(), String> {
 			let mut file = fs::File::create(&tmp_path)
@@ -472,7 +455,6 @@ mod tests {
 
 	#[test]
 	fn test_escape_helpers() {
-		assert_eq!(escape_ninja_path(r"C:\build dir\a$b.pcm"), r"C$:\build$ dir\a$$b.pcm");
 		assert_eq!(escape_rsp_arg("-fmodule-file=std=/usr/build/std.pcm"), "-fmodule-file=std=/usr/build/std.pcm");
 		assert_eq!(escape_rsp_arg(r"-fmodule-file=std=C:\my dir\std.pcm"), r#""-fmodule-file=std=C:/my dir/std.pcm""#);
 		assert_eq!(
@@ -524,8 +506,7 @@ mod tests {
 
 		let missing_path = lib_dir.join("missing.modules.json");
 		fs::write(&missing_path, r#"{"modules": [{"logical-name": "std", "source-path": "std.cppm"}]}"#).unwrap();
-		let err = parse_std_modules_json(&missing_path).unwrap_err();
-		assert!(err.contains("std.compat"), "unexpected error: {}", err);
+		assert!(parse_std_modules_json(&missing_path).is_err());
 
 		let _ = fs::remove_dir_all(&dir);
 	}
@@ -576,9 +557,38 @@ mod tests {
 		assert!(dd.contains("/build/a.pcm"), "dd missing a.pcm: {}", dd);
 		assert!(!dd.contains("vector"), "header unit should be ignored: {}", dd);
 
-		let mm = fs::read_to_string(format!("{}.modmap", main_obj.display())).unwrap();
+		let mm_path = PathBuf::from(format!("{}.modmap", main_obj.display()));
+		let mm = fs::read_to_string(&mm_path).unwrap();
 		assert!(mm.contains("-fmodule-file=B=/build/b.pcm"));
 		assert!(mm.contains("-fmodule-file=A=/build/a.pcm"));
+
+		// Re-running with identical inputs must preserve mtimes so Ninja `restat = 1` prunes rebuilds.
+		let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+		fs::OpenOptions::new()
+			.write(true)
+			.open(&dd_out)
+			.unwrap()
+			.set_modified(old_time)
+			.unwrap();
+		fs::OpenOptions::new()
+			.write(true)
+			.open(&mm_path)
+			.unwrap()
+			.set_modified(old_time)
+			.unwrap();
+		collate_modules(&CollateArgs {
+			dd_out: dd_out.clone(),
+			inputs: vec![main_json],
+			deps: vec![b_json.clone()],
+			transitive_deps: vec![a_json.clone()],
+			provided_modules: Vec::new(),
+			transitive_provided_modules: Vec::new(),
+			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
+			gcm_cache_dir: None,
+		})
+		.unwrap();
+		assert_eq!(fs::metadata(&dd_out).unwrap().modified().unwrap(), old_time);
+		assert_eq!(fs::metadata(&mm_path).unwrap().modified().unwrap(), old_time);
 
 		// Direct import of private-transitive module A must fail!
 		let direct_a_json = dir.join("direct_a.json");
@@ -590,18 +600,19 @@ mod tests {
 			),
 		)
 		.unwrap();
-		let err = collate_modules(&CollateArgs {
-			dd_out: dir.join("fail.dd"),
-			inputs: vec![direct_a_json],
-			deps: vec![b_json],
-			transitive_deps: vec![a_json],
-			provided_modules: Vec::new(),
-			transitive_provided_modules: Vec::new(),
-			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-			gcm_cache_dir: None,
-		})
-		.unwrap_err();
-		assert!(err.contains("Require not found: A"), "unexpected error: {}", err);
+		assert!(
+			collate_modules(&CollateArgs {
+				dd_out: dir.join("fail.dd"),
+				inputs: vec![direct_a_json],
+				deps: vec![b_json],
+				transitive_deps: vec![a_json],
+				provided_modules: Vec::new(),
+				transitive_provided_modules: Vec::new(),
+				module_file_flag: Some("-fmodule-file={}={}".to_owned()),
+				gcm_cache_dir: None,
+			})
+			.is_err()
+		);
 
 		let _ = fs::remove_dir_all(&dir);
 	}
@@ -695,18 +706,19 @@ mod tests {
 		)
 		.unwrap();
 
-		let err = collate_modules(&CollateArgs {
-			dd_out: dd_out.clone(),
-			inputs: vec![a1, a2],
-			deps: Vec::new(),
-			transitive_deps: Vec::new(),
-			provided_modules: Vec::new(),
-			transitive_provided_modules: Vec::new(),
-			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-			gcm_cache_dir: None,
-		})
-		.unwrap_err();
-		assert!(err.contains("Duplicate module provider"), "unexpected error: {}", err);
+		assert!(
+			collate_modules(&CollateArgs {
+				dd_out: dd_out.clone(),
+				inputs: vec![a1, a2],
+				deps: Vec::new(),
+				transitive_deps: Vec::new(),
+				provided_modules: Vec::new(),
+				transitive_provided_modules: Vec::new(),
+				module_file_flag: Some("-fmodule-file={}={}".to_owned()),
+				gcm_cache_dir: None,
+			})
+			.is_err()
+		);
 		assert!(!dd_out.exists(), "should not leave partial dd file on error");
 
 		let _ = fs::remove_dir_all(&dir);

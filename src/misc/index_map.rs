@@ -1,7 +1,7 @@
 use core::{cmp, hash};
 use std::{borrow::Borrow, collections::HashMap};
 
-pub struct IndexMap<K, V>
+pub(crate) struct IndexMap<K, V>
 where
 	K: cmp::Eq + hash::Hash,
 {

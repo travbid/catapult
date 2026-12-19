@@ -80,12 +80,21 @@ jobs:
       - run: ./build/test_one/myexe abc def
       - run: ./build/my_depend/mytest
 
+      - run: ./target/debug/catapult generate -S test_data/test_02 -B build_test02 -G Ninja -T test_data/toolchain_gcc.toml
+      - run: tree build_test02
+      - run: cat build_test02/build.ninja
+      - run: ninja -C build_test02 -v myexe mytest
+      - run: tree build_test02
+      - run: ./build_test02/test_two/myexe abc def
+      - run: ./build_test02/my_depend/mytest
+
   ubuntu-ninja-clang:
     name: Build and Run (Ubuntu / Ninja / Clang)
     runs-on: ubuntu-latest
     steps:
       - run: >
           sudo apt-get install -y
+          clang-tools
           libc++-dev
           llvm
           nasm
@@ -109,6 +118,22 @@ jobs:
       - run: tree build_release
       - run: ./build_release/test_one/myexe abc def
       - run: ./build_release/my_depend/mytest
+
+      - run: ./target/debug/catapult generate --source-dir test_data/test_02 --build-dir build_test02_debug --generator Ninja --toolchain test_data/toolchain_clang.toml --profile Debug
+      - run: tree build_test02_debug
+      - run: cat build_test02_debug/build.ninja
+      - run: ninja -C build_test02_debug -v myexe mytest
+      - run: tree build_test02_debug
+      - run: ./build_test02_debug/test_two/myexe abc def
+      - run: ./build_test02_debug/my_depend/mytest
+
+      - run: ./target/debug/catapult generate --source-dir test_data/test_02 --build-dir build_test02_release --generator Ninja --toolchain test_data/toolchain_clang.toml --profile Release
+      - run: tree build_test02_release
+      - run: cat build_test02_release/build.ninja
+      - run: ninja -C build_test02_release -v myexe mytest
+      - run: tree build_test02_release
+      - run: ./build_test02_release/test_two/myexe abc def
+      - run: ./build_test02_release/my_depend/mytest
 
   ubuntu-ninja-emscripten:
     name: Build and Run (Ubuntu / Ninja / Emscripten)

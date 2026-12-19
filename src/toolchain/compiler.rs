@@ -17,6 +17,8 @@ const TARGET_PREFIX: &str = "Target: ";
 pub(crate) enum ScanDeps {
 	External {
 		driver_args: Vec<String>,
+		// Flag before `--` that directs P1689 JSON output to `$out`, or `None` to redirect stdout.
+		output_flag: Option<String>,
 		compiler_cmd: Vec<String>,
 	},
 	Integrated {
@@ -41,7 +43,6 @@ pub enum CppModuleBmiStrategy {
 		bmi_extension: String,
 	},
 	CompilerCache {
-		bmi_extension: String,
 		compile_flags: Vec<String>,
 	},
 }
@@ -54,11 +55,14 @@ pub enum CppStdModuleProvider {
 impl CppModulesCapability {
 	pub fn scan_deps_cmd(&self, scan_deps: &[String], compiler: &dyn Compiler) -> Vec<String> {
 		match &self.scan_deps {
-			ScanDeps::External { driver_args, compiler_cmd } => {
+			ScanDeps::External { driver_args, output_flag, compiler_cmd } => {
 				let mut cmd = Vec::new();
 				cmd.extend(scan_deps.iter().cloned());
 				cmd.extend(driver_args.iter().cloned());
-				cmd.push("$out".to_owned());
+				if let Some(flag) = output_flag {
+					cmd.push(flag.clone());
+					cmd.push("$out".to_owned());
+				}
 				cmd.push("--".to_owned());
 				cmd.extend(compiler_cmd.iter().cloned());
 				cmd.extend(["$DEFINES".to_owned(), "$INCLUDES".to_owned(), "$FLAGS".to_owned()]);
@@ -70,6 +74,10 @@ impl CppModulesCapability {
 					"$COMPILE_FLAG".to_owned(),
 					"$in".to_owned(),
 				]);
+				if output_flag.is_none() {
+					cmd.push(">".to_owned());
+					cmd.push("$out".to_owned());
+				}
 				cmd
 			}
 			ScanDeps::Integrated { args, format_arg, target_arg } => {
