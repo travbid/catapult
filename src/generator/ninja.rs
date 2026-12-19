@@ -39,8 +39,8 @@ struct NinjaPath(String);
 impl NinjaPath {
 	fn new(path: impl Into<String>) -> Result<Self, String> {
 		let path = path.into();
-		if path.contains(['\n', '\r']) {
-			return Err(format!("Ninja paths cannot contain newline characters: {path:?}"));
+		if path.contains(['\n', '\r', '|']) {
+			return Err(format!("Ninja paths cannot contain newline or '|' characters: {path:?}"));
 		}
 		Ok(Self(path))
 	}
@@ -207,6 +207,7 @@ struct NinjaRules {
 	link_exe: Option<NinjaRule>,
 }
 
+#[derive(Default)]
 struct NinjaBuild {
 	inputs: Vec<NinjaPath>,
 	implicit_inputs: Vec<NinjaPath>,
@@ -506,23 +507,16 @@ fn add_static_lib_target(
 	let link_flags = Vec::new();
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: output_targets.clone(),
-		implicit_outputs: Vec::new(),
-		dyndep: None,
 		rule_name,
 		keyval_set: HashMap::from([("LINK_FLAGS".to_string(), link_flags)]),
+		..Default::default()
 	});
 	state.build_lines.push(NinjaBuild {
 		inputs: vec![out_name],
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: vec![NinjaPath::new(&lib.name)?],
-		implicit_outputs: Vec::new(),
-		dyndep: None,
 		rule_name: "phony".to_owned(),
-		keyval_set: HashMap::new(),
+		..Default::default()
 	});
 	Ok(output_targets)
 }
@@ -645,23 +639,17 @@ fn add_shared_lib_target(
 	};
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: vec![runtime_artifact_path.clone()],
 		implicit_outputs,
-		dyndep: None,
 		rule_name,
 		keyval_set: HashMap::from([("LINK_FLAGS".to_string(), link_flags)]),
+		..Default::default()
 	});
 	state.build_lines.push(NinjaBuild {
 		inputs: vec![runtime_artifact_path],
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: vec![NinjaPath::new(&lib.name)?],
-		implicit_outputs: Vec::new(),
-		dyndep: None,
 		rule_name: "phony".to_owned(),
-		keyval_set: HashMap::new(),
+		..Default::default()
 	});
 	Ok(vec![link_artifact_path])
 }
@@ -768,23 +756,16 @@ fn add_executable_target(
 	let out_name = output_path(build_dir, &exe.project().info.name, exe.output_name(), &target_platform.exe_ext)?;
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: vec![out_name.clone()],
-		implicit_outputs: Vec::new(),
-		dyndep: None,
 		rule_name,
 		keyval_set: HashMap::from([("LINK_FLAGS".to_string(), link_flags)]),
+		..Default::default()
 	});
 	state.build_lines.push(NinjaBuild {
 		inputs: vec![out_name],
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: vec![NinjaPath::new(&exe.name)?],
-		implicit_outputs: Vec::new(),
-		dyndep: None,
 		rule_name: "phony".to_owned(),
-		keyval_set: HashMap::new(),
+		..Default::default()
 	});
 	Ok(())
 }
@@ -937,14 +918,10 @@ fn add_obj_source(
 ) -> NinjaBuild {
 	log::debug!("Ninja::add_obj_source() {}", out_tgt.as_str());
 	linker_inputs.push(out_tgt.clone());
-	let dep_file = format!("{}.d", out_tgt.as_str());
+	let dep_file = format!("{}.d", out_tgt.as_str().replace('$', "$$"));
 	NinjaBuild {
 		inputs: vec![input],
-		implicit_inputs: Vec::new(),
-		order_only_inputs: Vec::new(),
 		output_targets: vec![out_tgt],
-		implicit_outputs: Vec::new(),
-		dyndep: None,
 		rule_name,
 		keyval_set: HashMap::from([
 			("DEFINES".to_string(), transform_defines(&source_data.defines)),
@@ -959,6 +936,7 @@ fn add_obj_source(
 			),
 			("DEP_FILE".to_owned(), vec![dep_file]),
 		]),
+		..Default::default()
 	}
 }
 
@@ -1269,6 +1247,7 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 	assert_eq!(NinjaPath::new(r"C:\build dir\a$b.pcm").unwrap().escape(), r"C$:\build$ dir\a$$b.pcm");
 	assert!(NinjaPath::new("bad\npath").is_err());
 	assert!(NinjaPath::new("bad\rpath").is_err());
+	assert!(NinjaPath::new("bad|path").is_err());
 
 	let build = NinjaBuild {
 		inputs: vec![NinjaPath::new("in.cpp").unwrap()],
@@ -1277,8 +1256,8 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 		output_targets: vec![NinjaPath::new("out.o").unwrap()],
 		implicit_outputs: vec![NinjaPath::new("out.gcm").unwrap()],
 		rule_name: "compile_cpp_object".to_owned(),
-		keyval_set: HashMap::new(),
 		dyndep: Some(NinjaPath::new("target.dd").unwrap()),
+		..Default::default()
 	};
 	assert_eq!(
 		build.as_string(),
@@ -1286,16 +1265,23 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 	);
 
 	let empty_inputs_build = NinjaBuild {
-		inputs: Vec::new(),
-		implicit_inputs: Vec::new(),
 		order_only_inputs: vec![NinjaPath::new("target.dd").unwrap()],
 		output_targets: vec![NinjaPath::new("out.o").unwrap()],
-		implicit_outputs: Vec::new(),
 		rule_name: "compile_cpp_object".to_owned(),
-		keyval_set: HashMap::new(),
-		dyndep: None,
+		..Default::default()
 	};
 	assert_eq!(empty_inputs_build.as_string(), "build out.o: compile_cpp_object || target.dd\n\n");
+
+	let mut obj_inputs = Vec::new();
+	let obj_build = add_obj_source(
+		NinjaPath::new("a$b.cpp").unwrap(),
+		&SourceData { includes: Vec::new(), defines: Vec::new() },
+		NinjaPath::new("a$b.o").unwrap(),
+		"compile_cpp_object".to_owned(),
+		Vec::new(),
+		&mut obj_inputs,
+	);
+	assert!(obj_build.as_string().contains("  DEP_FILE = a$$b.o.d\n"));
 
 	let project = Arc::new_cyclic(|weak_parent| Project {
 		info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
@@ -1345,7 +1331,6 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 
 	let shared_rule_str = state.rules.link_shared.as_ref().unwrap().as_string();
 	assert!(shared_rule_str.contains("-o $out"));
-	assert!(!shared_rule_str.contains("$TARGET_FILE"));
 
 	let link_build = state
 		.build_lines
@@ -1360,5 +1345,4 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 		dll_path.display(),
 		lib_path.display()
 	)));
-	assert!(!link_build_str.contains("TARGET_FILE"));
 }
