@@ -41,6 +41,7 @@ impl Compiler for Gcc {
 		match std {
 			"11" => Ok("-std=c11".to_owned()),
 			"17" => Ok("-std=c17".to_owned()),
+			"23" => Ok("-std=c23".to_owned()),
 			_ => Err(format!("C standard not supported by compiler: {std}")),
 		}
 	}
