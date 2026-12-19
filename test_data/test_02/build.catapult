@@ -1,6 +1,9 @@
 mylib_helper = add_static_library(
     name = "mylib_helper",
     sources = ["mylib_helper.cppm", "mylib_helper.cpp"],
+    link_private = [
+        std.std,
+    ],
 )
 
 mylib = add_shared_library(
@@ -24,6 +27,7 @@ myexe = add_executable(
     name = "myexe",
     sources = ["main.cpp"],
     link = [
+        std.std,
         mylib,
         zstd.zstd,
         blobject.blobject,

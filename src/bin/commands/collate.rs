@@ -6,6 +6,9 @@ use serde_json;
 
 use catapult::misc::index_map::IndexMap;
 
+const STD_STD_TARGET: &str = "std";
+const STD_COMPAT_TARGET: &str = "std.compat";
+
 #[derive(Deserialize)]
 struct ScanDeps {
 	pub rules: Vec<Rule>,
@@ -42,6 +45,13 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 	// let out_mm_path = matches.get_one::<String>("modmap-out").unwrap();
 	let inputs = matches.get_many::<String>("in").unwrap();
 	let deps = matches.get_many::<String>("dep").unwrap();
+	let provided_modules = matches
+		.get_many::<String>("provided-module")
+		.into_iter()
+		.flatten()
+		.map(|x| parse_module_arg(x, "provided-module"))
+		.collect::<Result<Vec<_>, _>>()?;
+	let module_file_flag = matches.get_one::<String>("module-file-flag");
 
 	let tmp_dd_path = path::PathBuf::from(out_dd_path).with_added_extension("tmp");
 	let mut out_dd_file = match fs::File::create(&tmp_dd_path) {
@@ -52,10 +62,17 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 		}
 	};
 
-	out_dd_file.write(b"ninja_dyndep_version = 1\n\n");
+	if let Err(e) = out_dd_file.write(b"ninja_dyndep_version = 1\n\n") {
+		eprintln!("Error writing file at \"{}\": {}", tmp_dd_path.display(), e);
+		return Err(());
+	}
 
 	let mut pcm_map = IndexMap::new();
 	let mut require_map = IndexMap::new();
+
+	for (logical_name, path) in provided_modules {
+		pcm_map.insert(logical_name, path);
+	}
 
 	for dep in deps {
 		println!("Dep: {}", dep);
@@ -126,6 +143,9 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 			let mut require_names = Vec::new();
 			for require in rule.requires {
 				println!("  Require: {}", require.logical_name);
+				if is_header_unit_require(&require.logical_name) {
+					continue;
+				}
 				require_names.push(require.logical_name);
 			}
 			require_map.insert(rule.primary_output, require_names);
@@ -143,23 +163,48 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 			}
 		};
 
-		write!(out_dd_file, "build {}: dyndep", primary_output);
+		if let Err(e) = write!(out_dd_file, "build {}: dyndep", primary_output) {
+			eprintln!("Error writing file at \"{}\": {}", tmp_dd_path.display(), e);
+			return Err(());
+		}
 		if !require_names.is_empty() {
-			write!(out_dd_file, " |");
+			if let Err(e) = write!(out_dd_file, " |") {
+				eprintln!("Error writing file at \"{}\": {}", tmp_dd_path.display(), e);
+				return Err(());
+			}
 		}
 
 		for logical_name in require_names {
 			let require_path = match pcm_map.get(&logical_name) {
 				Some(path) => path,
 				None => {
-					eprintln!("Error: Require not found: {}", logical_name);
+					if logical_name == STD_STD_TARGET {
+						eprintln!("Error: Require not found: std. Add std.std to this target's links.");
+					} else if logical_name == STD_COMPAT_TARGET {
+						eprintln!("Error: Require not found: std.compat. Add std.compat to this target's links.");
+					} else {
+						eprintln!("Error: Require not found: {}", logical_name);
+					}
 					return Err(());
 				}
 			};
-			writeln!(out_mm_file, "-fmodule-file={}={}", logical_name, require_path);
-			write!(out_dd_file, " {}", require_path);
+			if let Some(module_file_flag) = module_file_flag {
+				if let Err(e) =
+					writeln!(out_mm_file, "{}", format_module_file_flag(module_file_flag, &logical_name, require_path))
+				{
+					eprintln!("Error writing file at \"{}\": {}", tmp_mm_path.display(), e);
+					return Err(());
+				}
+			}
+			if let Err(e) = write!(out_dd_file, " {}", require_path) {
+				eprintln!("Error writing file at \"{}\": {}", tmp_dd_path.display(), e);
+				return Err(());
+			}
 		}
-		write!(out_dd_file, "\n\n");
+		if let Err(e) = write!(out_dd_file, "\n\n") {
+			eprintln!("Error writing file at \"{}\": {}", tmp_dd_path.display(), e);
+			return Err(());
+		}
 
 		if let Err(e) = out_mm_file.sync_all() {
 			eprintln!("Error syncing file at \"{}\": {}", tmp_mm_path.display(), e);
@@ -183,4 +228,24 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 	}
 
 	Ok(())
+}
+
+fn is_header_unit_require(logical_name: &str) -> bool {
+	path::Path::new(logical_name).is_absolute()
+}
+
+fn format_module_file_flag(template: &str, logical_name: &str, path: &str) -> String {
+	template.replacen("{}", logical_name, 1).replacen("{}", path, 1)
+}
+
+fn parse_module_arg(arg: &str, flag: &str) -> Result<(String, String), ()> {
+	match arg.split_once('=') {
+		Some((logical_name, value)) if !logical_name.is_empty() && !value.is_empty() => {
+			Ok((logical_name.to_owned(), value.to_owned()))
+		}
+		_ => {
+			eprintln!("Error: --{} expects <logical-name>=<value>, got \"{}\"", flag, arg);
+			Err(())
+		}
+	}
 }

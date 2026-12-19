@@ -1,5 +1,6 @@
 use super::{
 	Compiler, //
+	CppModuleBmiStrategy,
 	CppModulesCapability,
 	ExeLinker,
 	ScanDeps,
@@ -82,9 +83,12 @@ impl Compiler for Emscripten {
 				compiler_cmd: Compiler::cmd(self),
 			},
 			modules_flag: None,
-			precompile_flag: Some("--precompile".to_owned()),
-			module_file_flags: "-fmodule-file={}={}".to_owned(),
-			bmi_extension: ".pcm".to_owned(),
+			bmi_strategy: CppModuleBmiStrategy::Precompile {
+				precompile_flag: "--precompile".to_owned(),
+				module_file_flag: "-fmodule-file={}={}".to_owned(),
+				bmi_extension: ".pcm".to_owned(),
+			},
+			std_module_provider: None,
 		})
 	}
 }

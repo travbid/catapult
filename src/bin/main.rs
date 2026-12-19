@@ -128,6 +128,18 @@ fn build_cli() -> Command {
 				.arg(Arg::new("dd-out").long("dd-out").required(true))
 				// .arg(Arg::new("modmap-out").long("modmap-out").required(true))
 				.arg(Arg::new("dep").long("dep").required(true).num_args(0..))
+				.arg(
+					Arg::new("provided-module")
+						.long("provided-module")
+						.num_args(1)
+						.action(clap::ArgAction::Append),
+				)
+				.arg(
+					Arg::new("module-file-flag")
+						.long("module-file-flag")
+						.num_args(1)
+						.allow_hyphen_values(true),
+				)
 				.arg(Arg::new("in").long("in").required(true).num_args(0..)),
 		)
 }

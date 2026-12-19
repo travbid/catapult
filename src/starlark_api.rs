@@ -1,10 +1,11 @@
 use core::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use allocative::Allocative;
 use starlark::{
 	environment::GlobalsBuilder,
 	eval::Evaluator,
+	starlark_simple_value,
 	values::{
 		AllocValue, //
 		Heap,
@@ -27,6 +28,8 @@ use crate::{
 };
 
 const GEN_PREFIX: &str = "__gen_";
+pub(crate) const STD_STD_TARGET: &str = "std.std";
+pub(crate) const STD_COMPAT_TARGET: &str = "std.compat";
 
 pub(super) fn err_msg<T>(msg: String) -> Result<T, anyhow::Error> {
 	Err(anyhow::Error::msg(msg))
@@ -68,6 +71,60 @@ impl<'v> StarlarkValue<'v> for Context {
 		let attrs = vec!["compiler_id".to_owned()];
 		attrs
 	}
+}
+
+#[derive(Debug, Clone, ProvidesStaticType, NoSerialize, Allocative)]
+pub struct StdModuleNamespace {
+	std: Arc<StarIfaceLibrary>,
+	compat: Arc<StarIfaceLibrary>,
+}
+
+impl fmt::Display for StdModuleNamespace {
+	fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+		write!(fmt, "std")
+	}
+}
+
+starlark_simple_value!(StdModuleNamespace);
+
+#[starlark::values::starlark_value(type = "StdModuleNamespace")]
+impl<'v> StarlarkValue<'v> for StdModuleNamespace {
+	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+		match attribute {
+			"std" => Some(heap.alloc(StarIfaceLibWrapper(self.std.clone()))),
+			"compat" => Some(heap.alloc(StarIfaceLibWrapper(self.compat.clone()))),
+			_ => None,
+		}
+	}
+
+	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+		matches!(attribute, "std" | "compat")
+	}
+
+	fn dir_attr(&self) -> Vec<String> {
+		vec!["std".to_owned(), "compat".to_owned()]
+	}
+}
+
+pub(crate) fn std_module_namespace() -> StdModuleNamespace {
+	let std = Arc::new(StarIfaceLibrary {
+		parent_project: Weak::new(),
+		name: STD_STD_TARGET.to_owned(),
+		links: Vec::new(),
+		include_dirs: Vec::new(),
+		defines: Vec::new(),
+		link_flags: Vec::new(),
+	});
+	let std_link: Arc<dyn StarLinkTarget> = std.clone();
+	let compat = Arc::new(StarIfaceLibrary {
+		parent_project: Weak::new(),
+		name: STD_COMPAT_TARGET.to_owned(),
+		links: vec![std_link],
+		include_dirs: Vec::new(),
+		defines: Vec::new(),
+		link_flags: Vec::new(),
+	});
+	StdModuleNamespace { std, compat }
 }
 
 fn get_link_targets(links: Vec<Value>) -> Result<Vec<Arc<dyn StarLinkTarget>>, anyhow::Error> {

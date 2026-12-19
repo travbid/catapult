@@ -1,6 +1,8 @@
 use super::{
 	Compiler, //
+	CppModuleBmiStrategy,
 	CppModulesCapability,
+	CppStdModuleProvider,
 	ExeLinker,
 	ScanDeps,
 };
@@ -82,12 +84,11 @@ impl Compiler for Gcc {
 				],
 				format_arg: "-fdeps-file=".to_owned(),
 			},
-			precompile_flag: None,
 			modules_flag: Some(vec![
 				"-fmodules".to_owned(), //"--compile-std-module".to_owned()
 			]),
-			module_file_flags: "".to_owned(),
-			bmi_extension: ".gcm".to_owned(),
+			bmi_strategy: CppModuleBmiStrategy::CompilerCache { bmi_extension: ".gcm".to_owned() },
+			std_module_provider: Some(CppStdModuleProvider::GccCompilerGenerated),
 		})
 	}
 }

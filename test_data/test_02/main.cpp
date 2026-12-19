@@ -1,13 +1,13 @@
-import std;
-
-import mylib;
-
 #include <cstdlib>
 
 #include "zstd.h"
 
 #include "blobject.h"
 #include "nasmproj.h"
+
+import std;
+
+import mylib;
 
 int main(int argc, char**) {  //
   std::cout << MY_DEFINE << "\n";

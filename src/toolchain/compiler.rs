@@ -4,7 +4,7 @@ mod gcc;
 mod msvc;
 mod nasm;
 
-use std::process;
+use std::{path::PathBuf, process};
 
 const CLANG_ID: &str = "clang version ";
 const EMSCRIPTEN_ID: &str = "emcc ";
@@ -26,9 +26,30 @@ pub(crate) enum ScanDeps {
 pub struct CppModulesCapability {
 	pub scan_deps: ScanDeps,
 	pub modules_flag: Option<Vec<String>>,
-	pub precompile_flag: Option<String>,
-	pub module_file_flags: String,
-	pub bmi_extension: String,
+	pub bmi_strategy: CppModuleBmiStrategy,
+	pub std_module_provider: Option<CppStdModuleProvider>,
+}
+
+pub enum CppModuleBmiStrategy {
+	Precompile {
+		precompile_flag: String,
+		module_file_flag: String,
+		bmi_extension: String,
+	},
+	CompilerCache {
+		bmi_extension: String,
+	},
+}
+
+pub enum CppStdModuleProvider {
+	LibCxx,
+	GccCompilerGenerated,
+}
+
+pub struct CppStdModuleSources {
+	pub std: PathBuf,
+	pub compat: PathBuf,
+	pub include_dirs: Vec<PathBuf>,
 }
 
 impl CppModulesCapability {
@@ -72,6 +93,13 @@ pub trait Compiler {
 	fn position_independent_executable_flag(&self) -> Option<String>;
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability>;
+	fn std_module_sources(
+		&self,
+		_provider: &CppStdModuleProvider,
+		_compile_opts: &[String],
+	) -> Result<Option<CppStdModuleSources>, String> {
+		Ok(None)
+	}
 }
 
 pub trait StaticLinker {

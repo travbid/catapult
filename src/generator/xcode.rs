@@ -2369,6 +2369,9 @@ fn test_pbxproj_generation() {
 		fn position_independent_executable_flag(&self) -> Option<String> {
 			Some("-fPIE".to_owned())
 		}
+		fn cpp_modules(&self) -> Option<crate::toolchain::compiler::CppModulesCapability> {
+			None
+		}
 	}
 	impl ExeLinker for TestCompiler {
 		fn cmd(&self) -> Vec<String> {
