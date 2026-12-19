@@ -2462,6 +2462,7 @@ fn test_pbxproj_generation() {
 		xcode_platforms: vec!["arm64".to_owned(), "x86_64".to_owned()],
 		c_compiler: None,
 		cpp_compiler: Some(Box::new(TestCompiler {})),
+		scan_deps: None,
 		nasm_assembler: None,
 		static_linker: Some(vec!["llvm-ar".to_owned()]),
 		shared_linker: None,

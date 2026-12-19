@@ -1,11 +1,11 @@
 use std::{
 	fs,
 	io::Write,
-	path::{Path, PathBuf},
+	path::PathBuf,
 	process::{Command, Stdio},
 };
 
-use serde::Deserialize;
+use crate::cpp_modules::parse_std_modules_json;
 
 use super::{
 	Compiler, //
@@ -90,14 +90,9 @@ impl Compiler for Clang {
 	}
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
-		let compiler_path = std::path::PathBuf::from(self.cmd.first().unwrap());
-		let scan_deps_path = compiler_path
-			.with_file_name("clang-scan-deps")
-			.to_string_lossy()
-			.to_string();
 		Some(CppModulesCapability {
 			scan_deps: ScanDeps::External {
-				driver_cmd: vec![scan_deps_path, "--format=p1689".to_owned(), "-o".to_owned()],
+				driver_args: vec!["--format=p1689".to_owned(), "-o".to_owned()],
 				compiler_cmd: Compiler::cmd(self),
 			},
 			modules_flag: None,
@@ -176,28 +171,6 @@ enum DetectedStdLib {
 	Unknown,
 }
 
-#[derive(Deserialize)]
-struct StdModulesManifest {
-	#[serde(default)]
-	modules: Vec<StdModuleEntry>,
-}
-
-#[derive(Deserialize)]
-struct StdModuleEntry {
-	#[serde(rename = "logical-name")]
-	logical_name: String,
-	#[serde(rename = "source-path")]
-	source_path: String,
-	#[serde(rename = "local-arguments", default)]
-	local_arguments: Option<StdModuleLocalArgs>,
-}
-
-#[derive(Deserialize, Default)]
-struct StdModuleLocalArgs {
-	#[serde(rename = "system-include-directories", default)]
-	system_include_directories: Vec<String>,
-}
-
 fn detect_cpp_stdlib(cpp_compiler: &Clang, compile_opts: &[String]) -> Result<DetectedStdLib, String> {
 	let cmd = Compiler::cmd(cpp_compiler);
 	let exe = cmd.first().ok_or_else(|| "C++ compiler command is empty".to_owned())?;
@@ -253,46 +226,4 @@ fn find_libcxx_modules_json(cpp_compiler: &Clang, compile_opts: &[String]) -> Re
 	}
 	let path = PathBuf::from(raw_path);
 	Ok(fs::canonicalize(&path).unwrap_or(path))
-}
-
-fn parse_std_modules_json(json_path: &Path) -> Result<CppStdModuleSources, String> {
-	let base_dir = json_path
-		.parent()
-		.ok_or_else(|| format!("Invalid modules manifest path: {}", json_path.display()))?;
-	let content =
-		fs::read_to_string(json_path).map_err(|e| format!("Could not read {}: {}", json_path.display(), e))?;
-	let manifest: StdModulesManifest =
-		serde_json::from_str(&content).map_err(|e| format!("Could not parse {}: {}", json_path.display(), e))?;
-
-	let mut std_source = None;
-	let mut compat_source = None;
-	let mut include_dirs = Vec::new();
-
-	for module in manifest.modules {
-		let resolved_src = resolve_manifest_path(base_dir, &module.source_path);
-		match module.logical_name.as_str() {
-			"std" => std_source = Some(resolved_src),
-			"std.compat" => compat_source = Some(resolved_src),
-			_ => continue,
-		}
-		if let Some(local_args) = module.local_arguments {
-			for dir in local_args.system_include_directories {
-				let resolved_dir = resolve_manifest_path(base_dir, &dir);
-				if !include_dirs.contains(&resolved_dir) {
-					include_dirs.push(resolved_dir);
-				}
-			}
-		}
-	}
-
-	let std = std_source.ok_or_else(|| format!("Missing \"std\" module entry in {}", json_path.display()))?;
-	let compat =
-		compat_source.ok_or_else(|| format!("Missing \"std.compat\" module entry in {}", json_path.display()))?;
-
-	Ok(CppStdModuleSources { std, compat, include_dirs })
-}
-
-fn resolve_manifest_path(base_dir: &Path, raw: &str) -> PathBuf {
-	let joined = base_dir.join(raw);
-	fs::canonicalize(&joined).unwrap_or(joined)
 }

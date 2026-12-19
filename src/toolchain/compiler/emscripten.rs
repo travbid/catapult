@@ -72,14 +72,9 @@ impl Compiler for Emscripten {
 	}
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
-		let compiler_path = std::path::PathBuf::from(self.cmd.first().unwrap());
-		let scan_deps_path = compiler_path
-			.with_file_name("emscan-deps")
-			.to_string_lossy()
-			.to_string();
 		Some(CppModulesCapability {
 			scan_deps: ScanDeps::External {
-				driver_cmd: vec![scan_deps_path, "--format=p1689".to_owned(), "-o".to_owned()],
+				driver_args: vec!["--format=p1689".to_owned(), "-o".to_owned()],
 				compiler_cmd: Compiler::cmd(self),
 			},
 			modules_flag: None,

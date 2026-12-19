@@ -73,12 +73,9 @@ impl Compiler for Gcc {
 	}
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
-		let compiler_path = std::path::PathBuf::from(self.cmd.first().unwrap());
-		let scan_deps_path = compiler_path.to_string_lossy().to_string();
 		Some(CppModulesCapability {
 			scan_deps: ScanDeps::Integrated {
-				compiler_cmd: vec![
-					scan_deps_path,
+				args: vec![
 					"-M".to_owned(),
 					"-fdeps-format=p1689r5".to_owned(), //"--compile-std-module".to_owned()
 				],

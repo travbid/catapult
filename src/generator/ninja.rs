@@ -13,6 +13,12 @@ use log;
 use super::{TargetPlatform, Toolchain};
 use crate::{
 	GlobalOptions,
+	cpp_modules::{
+		STD_MODULE_COMPAT, //
+		STD_MODULE_STD,
+		is_std_target_name,
+		std_logical_name_for_target,
+	},
 	executable::Executable,
 	interface_library::InterfaceLibrary,
 	link_type::LinkPtr,
@@ -25,7 +31,6 @@ use crate::{
 	object_library::ObjectLibrary,
 	project::Project,
 	shared_library::SharedLibrary,
-	starlark_api::{STD_COMPAT_TARGET, STD_STD_TARGET},
 	starlark_context::{StarContext, StarContextCompiler},
 	starlark_generator::eval_vars,
 	starlark_object_library::StarGeneratorVars,
@@ -244,11 +249,9 @@ const PRECOMPILE_CPP_MOD_RULE_NAME: &str = "precompile_cpp_module";
 const COMPILE_CPP_MOD_RULE_NAME: &str = "compile_cpp_module";
 const COMPILE_CPP_OBJECT_RULE_NAME: &str = "compile_cpp_object";
 const COMPILE_GCC_STD_MODULE_RULE_NAME: &str = "compile_gcc_std_module";
-const STD_MODULE_STD: &str = "std";
-const STD_MODULE_COMPAT: &str = "std.compat";
 
-fn scan_cpp_deps(compiler: &dyn Compiler, cap: &CppModulesCapability) -> NinjaRule {
-	let mut command = cap.scan_deps_cmd("$out");
+fn scan_cpp_deps(compiler: &dyn Compiler, cap: &CppModulesCapability, scan_deps: &[String]) -> NinjaRule {
+	let mut command = cap.scan_deps_cmd(scan_deps, "$out");
 	// command.extend(vec!["--format=p1689".to_owned(), "--".to_owned()]);
 	// command.extend(compiler.cmd());
 	command.extend(vec![
@@ -821,7 +824,7 @@ fn add_interface_lib_target(
 	generator_opts: &GeneratorOpts,
 	state: &mut NinjaGenerationState,
 ) -> Result<(), String> {
-	if is_std_provider_name(lib.name()) {
+	if is_std_target_name(lib.name()) {
 		let provider = ensure_std_module_provider(generator_opts, state, None)?;
 		state.link_targets.insert(
 			LinkPtr::Interface(lib.clone()),
@@ -1175,18 +1178,6 @@ fn ensure_link_target(
 	Ok(())
 }
 
-fn is_std_provider_name(name: &str) -> bool {
-	matches!(name, STD_STD_TARGET | STD_COMPAT_TARGET)
-}
-
-fn std_provider_logical_name(link: &LinkPtr) -> Option<&'static str> {
-	match link.name() {
-		STD_STD_TARGET => Some(STD_MODULE_STD),
-		STD_COMPAT_TARGET => Some(STD_MODULE_COMPAT),
-		_ => None,
-	}
-}
-
 fn add_std_provider_mappings_for_target(
 	target: &dyn Target,
 	generator_opts: &GeneratorOpts,
@@ -1197,7 +1188,7 @@ fn add_std_provider_mappings_for_target(
 	let requested_modules = target
 		.internal_links()
 		.iter()
-		.filter_map(std_provider_logical_name)
+		.filter_map(|link| std_logical_name_for_target(link.name()))
 		.collect::<HashSet<_>>();
 	if requested_modules.is_empty() {
 		return Ok(());
@@ -1224,7 +1215,8 @@ fn ensure_std_module_provider(
 	let provider = match get_cpp_compiler(&generator_opts.toolchain, "std module provider") {
 		Ok(cpp_compiler) => {
 			if let Some(cpp_modules_cap) = cpp_compiler.cpp_modules() {
-				ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, state);
+				let scan_deps = get_scan_deps(&generator_opts.toolchain, "std module provider")?;
+				ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, scan_deps, state);
 				let compile_opts = std_provider_compile_opts(generator_opts, cpp_compiler, &cpp_modules_cap)?;
 				match &cpp_modules_cap.std_module_provider {
 					Some(CppStdModuleProvider::LibCxx) => emit_libcxx_std_module_provider(
@@ -1250,9 +1242,37 @@ fn ensure_std_module_provider(
 	Ok(provider)
 }
 
-fn ensure_cpp_module_rules(compiler: &dyn Compiler, cap: &CppModulesCapability, state: &mut NinjaGenerationState) {
+fn get_scan_deps<'a>(toolchain: &'a Toolchain, target_name: &str) -> Result<&'a [String], String> {
+	match toolchain.scan_deps.as_deref() {
+		Some(cmd) if !cmd.is_empty() => Ok(cmd),
+		_ => Err(format!(
+			"No scan_deps specified in toolchain. \"scan_deps\" is required to build C++ modules for \"{}\".",
+			target_name
+		)),
+	}
+}
+
+fn target_uses_cpp_modules(sources: &Sources, target: &dyn Target, state: &NinjaGenerationState) -> bool {
+	if !sources.cppm.is_empty() {
+		return true;
+	}
+	target.internal_links().iter().any(|link| {
+		is_std_target_name(link.name())
+			|| state
+				.link_targets
+				.get(link)
+				.is_some_and(|arg| !arg.cpp20_deps.is_empty())
+	})
+}
+
+fn ensure_cpp_module_rules(
+	compiler: &dyn Compiler,
+	cap: &CppModulesCapability,
+	scan_deps: &[String],
+	state: &mut NinjaGenerationState,
+) {
 	if state.rules.scan_cpp_deps.is_none() {
-		state.rules.scan_cpp_deps = Some(scan_cpp_deps(compiler, cap));
+		state.rules.scan_cpp_deps = Some(scan_cpp_deps(compiler, cap, scan_deps));
 	}
 	if state.rules.collate_cpp_modules.is_none() {
 		state.rules.collate_cpp_modules = Some(collate_cpp_modules(cap));
@@ -1588,11 +1608,13 @@ fn add_obj_sources(
 	}
 	if !sources.cpp.is_empty() || !sources.cppm.is_empty() {
 		let cpp_compiler = get_cpp_compiler(toolchain, target.name())?;
-		let rule_compile_cpp = if let Some(rule) = &state.rules.compile_cpp_object {
-			rule
+		let rule_compile_cpp_name = if let Some(rule) = &state.rules.compile_cpp_object {
+			rule.name.clone()
 		} else {
-			state.rules.compile_cpp_object = Some(compile_cpp_object(cpp_compiler));
-			state.rules.compile_cpp_object.as_ref().unwrap()
+			let rule = compile_cpp_object(cpp_compiler);
+			let name = rule.name.clone();
+			state.rules.compile_cpp_object = Some(rule);
+			name
 		};
 		let mut cpp_compile_opts = profile.cpp_compile_flags.clone();
 		if let Some(cpp_std) = &global_opts.cpp_standard {
@@ -1607,9 +1629,22 @@ fn add_obj_sources(
 			}
 		}
 
-		let cpp_modules_cap = cpp_compiler.cpp_modules();
-		if let Some(cpp_modules_cap) = cpp_modules_cap {
-			ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, state);
+		for link in &target.internal_links() {
+			ensure_link_target(link, generator_opts, state)?;
+		}
+
+		if target_uses_cpp_modules(sources, target, state) {
+			let cpp_modules_cap = match cpp_compiler.cpp_modules() {
+				Some(cap) => cap,
+				None => {
+					return Err(format!(
+						"C++ modules are present but not supported by the compiler: {}",
+						cpp_compiler.id()
+					));
+				}
+			};
+			let scan_deps = get_scan_deps(toolchain, target.name())?;
+			ensure_cpp_module_rules(cpp_compiler, &cpp_modules_cap, scan_deps, state);
 			if let Some(modules_flag) = &cpp_modules_cap.modules_flag {
 				cpp_compile_opts.extend(modules_flag.iter().cloned());
 			}
@@ -1720,8 +1755,6 @@ fn add_obj_sources(
 					linker_inputs,
 				));
 			}
-		} else if !sources.cppm.is_empty() {
-			return Err(format!("C++ modules are present but not supported by the compiler: {}", cpp_compiler.id()));
 		} else {
 			for src in &sources.cpp {
 				state.build_lines.push(add_obj_source(
@@ -1734,7 +1767,7 @@ fn add_obj_sources(
 						&src.name,
 						&target_platform.obj_ext,
 					),
-					rule_compile_cpp.name.clone(),
+					rule_compile_cpp_name.clone(),
 					cpp_compile_opts.clone(),
 					linker_inputs,
 				));

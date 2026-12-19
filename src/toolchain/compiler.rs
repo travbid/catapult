@@ -4,7 +4,9 @@ mod gcc;
 mod msvc;
 mod nasm;
 
-use std::{path::PathBuf, process};
+use std::process;
+
+pub use crate::cpp_modules::CppStdModuleSources;
 
 const CLANG_ID: &str = "clang version ";
 const EMSCRIPTEN_ID: &str = "emcc ";
@@ -14,11 +16,11 @@ const TARGET_PREFIX: &str = "Target: ";
 
 pub(crate) enum ScanDeps {
 	External {
-		driver_cmd: Vec<String>,
+		driver_args: Vec<String>,
 		compiler_cmd: Vec<String>,
 	},
 	Integrated {
-		compiler_cmd: Vec<String>,
+		args: Vec<String>,
 		format_arg: String,
 	},
 }
@@ -46,26 +48,22 @@ pub enum CppStdModuleProvider {
 	GccCompilerGenerated,
 }
 
-pub struct CppStdModuleSources {
-	pub std: PathBuf,
-	pub compat: PathBuf,
-	pub include_dirs: Vec<PathBuf>,
-}
-
 impl CppModulesCapability {
-	pub fn scan_deps_cmd(&self, out_file: &str) -> Vec<String> {
+	pub fn scan_deps_cmd(&self, scan_deps: &[String], out_file: &str) -> Vec<String> {
 		match &self.scan_deps {
-			ScanDeps::External { driver_cmd, compiler_cmd } => driver_cmd
+			ScanDeps::External { driver_args, compiler_cmd } => scan_deps
 				.iter()
 				.cloned()
+				.chain(driver_args.iter().cloned())
 				.chain([out_file.to_owned(), "--".to_owned()])
 				.chain(compiler_cmd.iter().cloned())
 				.collect(),
-			ScanDeps::Integrated { compiler_cmd, format_arg } => {
-				let mut command = compiler_cmd.clone();
-				command.push(format_arg.clone() + out_file);
-				command
-			}
+			ScanDeps::Integrated { args, format_arg } => scan_deps
+				.iter()
+				.cloned()
+				.chain(args.iter().cloned())
+				.chain([format_arg.clone() + out_file])
+				.collect(),
 		}
 	}
 }

@@ -4,10 +4,7 @@ use clap::ArgMatches;
 use serde::Deserialize;
 use serde_json;
 
-use catapult::misc::index_map::IndexMap;
-
-const STD_STD_TARGET: &str = "std";
-const STD_COMPAT_TARGET: &str = "std.compat";
+use catapult::{cpp_modules, misc::index_map::IndexMap};
 
 #[derive(Deserialize)]
 struct ScanDeps {
@@ -178,10 +175,11 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 			let require_path = match pcm_map.get(&logical_name) {
 				Some(path) => path,
 				None => {
-					if logical_name == STD_STD_TARGET {
-						eprintln!("Error: Require not found: std. Add std.std to this target's links.");
-					} else if logical_name == STD_COMPAT_TARGET {
-						eprintln!("Error: Require not found: std.compat. Add std.compat to this target's links.");
+					if let Some(target_name) = cpp_modules::std_target_name_for_logical_name(&logical_name) {
+						eprintln!(
+							"Error: Require not found: {}. Add {} to this target's links.",
+							logical_name, target_name
+						);
 					} else {
 						eprintln!("Error: Require not found: {}", logical_name);
 					}

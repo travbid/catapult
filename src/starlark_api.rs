@@ -18,6 +18,7 @@ use starlark::{
 };
 
 use crate::{
+	cpp_modules::{STD_COMPAT_TARGET, STD_STD_TARGET},
 	starlark_executable::{StarExecutable, StarExecutableWrapper},
 	starlark_interface_library::{StarIfaceLibWrapper, StarIfaceLibrary},
 	starlark_link_target::{StarLinkTarget, StarLinkTargetRef},
@@ -28,8 +29,6 @@ use crate::{
 };
 
 const GEN_PREFIX: &str = "__gen_";
-pub(crate) const STD_STD_TARGET: &str = "std.std";
-pub(crate) const STD_COMPAT_TARGET: &str = "std.compat";
 
 pub(super) fn err_msg<T>(msg: String) -> Result<T, anyhow::Error> {
 	Err(anyhow::Error::msg(msg))
