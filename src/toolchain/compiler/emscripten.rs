@@ -1,4 +1,4 @@
-use super::{Compiler, ExeLinker};
+use super::{Compiler, CppModuleBmiStrategy, CppModulesCapability, ExeLinker, ScanDeps};
 
 pub(crate) struct Emscripten {
 	pub(super) cmd: Vec<String>,
@@ -41,6 +41,7 @@ impl Compiler for Emscripten {
 		match std {
 			"11" => Ok("-std=c11".to_owned()),
 			"17" => Ok("-std=c17".to_owned()),
+			"23" => Ok("-std=c23".to_owned()),
 			_ => Err(format!("C standard not supported by compiler: {std}")),
 		}
 	}
@@ -62,6 +63,25 @@ impl Compiler for Emscripten {
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
 		None
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
+		Some(CppModulesCapability {
+			scan_deps: ScanDeps::External {
+				driver_args: vec!["--format=p1689".to_owned()],
+				// emscan-deps.py merges `-o <path>` into `-o<path>`, which clang-scan-deps rejects.
+				output_flag: None,
+				compiler_cmd: self.cmd.clone(),
+			},
+			modules_flag: None,
+			bmi_strategy: CppModuleBmiStrategy::Precompile {
+				precompile_flag: "--precompile".to_owned(),
+				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
+				module_file_flag: "-fmodule-file={}={}".to_owned(),
+				bmi_extension: ".pcm".to_owned(),
+			},
+			std_module_provider: None,
+		})
 	}
 }
 

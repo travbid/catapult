@@ -6,11 +6,97 @@ mod nasm;
 
 use std::process;
 
+pub use crate::cpp_modules::CppStdModuleSources;
+
 const CLANG_ID: &str = "clang version ";
 const EMSCRIPTEN_ID: &str = "emcc ";
 const GCC_ID: &str = "gcc version ";
 const NASM_ID: &str = "NASM version ";
 const TARGET_PREFIX: &str = "Target: ";
+
+pub(crate) enum ScanDeps {
+	External {
+		driver_args: Vec<String>,
+		// Flag before `--` that directs P1689 JSON output to `$out`, or `None` to redirect stdout.
+		output_flag: Option<String>,
+		compiler_cmd: Vec<String>,
+	},
+	Integrated {
+		args: Vec<String>,
+		format_arg: String,
+		target_arg: String,
+	},
+}
+
+pub struct CppModulesCapability {
+	pub(crate) scan_deps: ScanDeps,
+	pub modules_flag: Option<Vec<String>>,
+	pub bmi_strategy: CppModuleBmiStrategy,
+	pub std_module_provider: Option<CppStdModuleProvider>,
+}
+
+pub enum CppModuleBmiStrategy {
+	Precompile {
+		precompile_flag: String,
+		interface_lang_flags: Vec<String>,
+		module_file_flag: String,
+		bmi_extension: String,
+	},
+	CompilerCache {
+		compile_flags: Vec<String>,
+	},
+}
+
+pub enum CppStdModuleProvider {
+	LibCxx,
+	GccCompilerGenerated,
+}
+
+impl CppModulesCapability {
+	pub fn scan_deps_cmd(&self, scan_deps: &[String], compiler: &dyn Compiler) -> Vec<String> {
+		match &self.scan_deps {
+			ScanDeps::External { driver_args, output_flag, compiler_cmd } => {
+				let mut cmd = Vec::new();
+				cmd.extend(scan_deps.iter().cloned());
+				cmd.extend(driver_args.iter().cloned());
+				if let Some(flag) = output_flag {
+					cmd.push(flag.clone());
+					cmd.push("$out".to_owned());
+				}
+				cmd.push("--".to_owned());
+				cmd.extend(compiler_cmd.iter().cloned());
+				cmd.extend(["$DEFINES".to_owned(), "$INCLUDES".to_owned(), "$FLAGS".to_owned()]);
+				cmd.extend(compiler.depfile_flags("$out", "$DEP_FILE"));
+				cmd.extend([
+					"$LANG_FLAG".to_owned(),
+					compiler.out_flag(),
+					"$OBJ_OUT".to_owned(),
+					"$COMPILE_FLAG".to_owned(),
+					"$in".to_owned(),
+				]);
+				if output_flag.is_none() {
+					cmd.push(">".to_owned());
+					cmd.push("$out".to_owned());
+				}
+				cmd
+			}
+			ScanDeps::Integrated { args, format_arg, target_arg } => {
+				let mut cmd = Vec::new();
+				cmd.extend(scan_deps.iter().cloned());
+				cmd.extend(args.iter().cloned());
+				cmd.push(format_arg.clone() + "$out");
+				cmd.push(target_arg.clone() + "$OBJ_OUT");
+				cmd.extend([
+					"$DEFINES".to_owned(),
+					"$INCLUDES".to_owned(),
+					"$FLAGS".to_owned(),
+					"$in".to_owned(),
+				]);
+				cmd
+			}
+		}
+	}
+}
 
 pub trait Assembler {
 	fn id(&self) -> String;
@@ -33,6 +119,15 @@ pub trait Compiler {
 	fn cpp_std_flag(&self, std: &str) -> Result<String, String>;
 	fn position_independent_code_flag(&self) -> Option<String>;
 	fn position_independent_executable_flag(&self) -> Option<String>;
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability>;
+	fn std_module_sources(
+		&self,
+		_provider: &CppStdModuleProvider,
+		_compile_opts: &[String],
+	) -> Result<Option<CppStdModuleSources>, String> {
+		Ok(None)
+	}
 }
 
 pub trait StaticLinker {

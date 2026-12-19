@@ -25,6 +25,7 @@ flate2 = "1.1"
 log = "0.4"
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 serde = "1.0"
+serde_json = "1.0"
 starlark = "0.13.0"
 tar = "0.4"
 toml = "1.1"

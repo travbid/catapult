@@ -1,3 +1,4 @@
+pub mod cpp_modules;
 mod executable;
 pub mod generator;
 mod interface_library;
@@ -106,6 +107,7 @@ pub struct GlobalOptions {
 
 fn read_manifest(src_dir: &Path) -> Result<Manifest, anyhow::Error> {
 	let manifest_path = src_dir.join(CATAPULT_TOML);
+	log::debug!("Reading manifest from {}, pwd:{}", manifest_path.display(), std::env::current_dir()?.display());
 	let catapult_toml = match fs::read_to_string(&manifest_path) {
 		Ok(x) => x,
 		Err(e) => return err_msg(format!("Error opening {}: {}", manifest_path.display(), e)),
@@ -410,6 +412,7 @@ pub(crate) fn parse_module(
 		let mut globals_builder = GlobalsBuilder::standard();
 		starlark::environment::LibraryExtension::Print.add(&mut globals_builder);
 		globals_builder.set("GLOBAL", StarGlobal::new(global_options, package_options, toolchain));
+		globals_builder.set("std", starlark_api::std_module_namespace());
 		starlark_api::build_api(&mut globals_builder);
 		let globals = globals_builder.build();
 		eval.eval_module(ast, &globals).map_err(|e| e.into_anyhow())?;

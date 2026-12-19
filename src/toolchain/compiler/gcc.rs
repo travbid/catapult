@@ -1,4 +1,11 @@
-use super::{Compiler, ExeLinker};
+use super::{
+	Compiler, //
+	CppModuleBmiStrategy,
+	CppModulesCapability,
+	CppStdModuleProvider,
+	ExeLinker,
+	ScanDeps,
+};
 
 pub(crate) struct Gcc {
 	pub(super) cmd: Vec<String>,
@@ -41,6 +48,7 @@ impl Compiler for Gcc {
 		match std {
 			"11" => Ok("-std=c11".to_owned()),
 			"17" => Ok("-std=c17".to_owned()),
+			"23" => Ok("-std=c23".to_owned()),
 			_ => Err(format!("C standard not supported by compiler: {std}")),
 		}
 	}
@@ -62,6 +70,29 @@ impl Compiler for Gcc {
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
 		Some("-fPIE".to_owned())
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
+		Some(CppModulesCapability {
+			scan_deps: ScanDeps::Integrated {
+				args: vec![
+					"-M".to_owned(),
+					"-MT".to_owned(),
+					"$out".to_owned(),
+					"-MF".to_owned(),
+					"$DEP_FILE".to_owned(),
+					"-fdeps-format=p1689r5".to_owned(),
+				],
+				format_arg: "-fdeps-file=".to_owned(),
+				target_arg: "-fdeps-target=".to_owned(),
+			},
+			modules_flag: Some(vec!["-fmodules".to_owned()]),
+			bmi_strategy: CppModuleBmiStrategy::CompilerCache {
+				// Suppresses GCC's GNU Make `.c++-module` / `.PHONY` depfile rules that Ninja's `deps = gcc` rejects.
+				compile_flags: vec!["-fdeps-format=p1689r5".to_owned()],
+			},
+			std_module_provider: Some(CppStdModuleProvider::GccCompilerGenerated),
+		})
 	}
 }
 

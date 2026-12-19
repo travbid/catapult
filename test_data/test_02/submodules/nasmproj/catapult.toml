@@ -1,0 +1,5 @@
+[package]
+name = "nasmproj"
+description = "A test dependency for NASM sources"
+
+[package_options]
