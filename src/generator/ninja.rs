@@ -247,7 +247,7 @@ impl NinjaBuild {
 		}
 		for (key, values) in &self.keyval_set {
 			if !values.is_empty() {
-				ret += &format!("  {key} = {}\n", values.join(" ").replace(':', "$:"));
+				ret += &format!("  {key} = {}\n", values.join(" ").replace('$', "$$"));
 			}
 		}
 		ret += "\n";
@@ -918,7 +918,7 @@ fn add_obj_source(
 ) -> NinjaBuild {
 	log::debug!("Ninja::add_obj_source() {}", out_tgt.as_str());
 	linker_inputs.push(out_tgt.clone());
-	let dep_file = format!("{}.d", out_tgt.as_str().replace('$', "$$"));
+	let dep_file = format!("{}.d", out_tgt.as_str());
 	NinjaBuild {
 		inputs: vec![input],
 		output_targets: vec![out_tgt],
@@ -1274,14 +1274,14 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 
 	let mut obj_inputs = Vec::new();
 	let obj_build = add_obj_source(
-		NinjaPath::new("a$b.cpp").unwrap(),
+		NinjaPath::new(r"C:\src\a$b.cpp").unwrap(),
 		&SourceData { includes: Vec::new(), defines: Vec::new() },
-		NinjaPath::new("a$b.o").unwrap(),
+		NinjaPath::new(r"C:\build\a$b.o").unwrap(),
 		"compile_cpp_object".to_owned(),
 		Vec::new(),
 		&mut obj_inputs,
 	);
-	assert!(obj_build.as_string().contains("  DEP_FILE = a$$b.o.d\n"));
+	assert!(obj_build.as_string().contains("  DEP_FILE = C:\\build\\a$$b.o.d\n"));
 
 	let project = Arc::new_cyclic(|weak_parent| Project {
 		info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
