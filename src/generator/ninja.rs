@@ -37,12 +37,11 @@ use crate::{
 struct NinjaPath(String);
 
 impl NinjaPath {
-	fn new(path: impl Into<String>) -> Result<Self, String> {
-		let path = path.into();
+	fn new(path: &str) -> Result<Self, String> {
 		if path.contains(['\n', '\r', '|']) {
 			return Err(format!("Ninja paths cannot contain newline or '|' characters: {path:?}"));
 		}
-		Ok(Self(path))
+		Ok(Self(path.to_owned()))
 	}
 
 	fn from_path(path: &Path) -> Result<Self, String> {
