@@ -123,7 +123,14 @@ jobs:
         uses: ./.github/install-emscripten
       - run: cargo build
 
-      - run: ./target/debug/catapult generate --source-dir test_data/test_01 --build-dir build_debug --generator Ninja --toolchain test_data/toolchain_emscripten.toml --profile Debug
+      - run: >
+          ./target/debug/catapult generate
+          --source-dir test_data/test_01
+          --build-dir build_debug
+          --generator Ninja
+          --toolchain test_data/toolchain_emscripten.toml
+          --profile Debug
+          --package-option zstd:multithread=false
       - run: tree build_debug
       - run: cat build_debug/build.ninja
       - run: ninja -C build_debug -v myexe mytest
@@ -131,7 +138,14 @@ jobs:
       - run: node ./build_debug/test_one/myexe abc def
       - run: node ./build_debug/my_depend/mytest
 
-      - run: ./target/debug/catapult generate --source-dir test_data/test_01 --build-dir build_release --generator Ninja --toolchain test_data/toolchain_emscripten.toml --profile Release
+      - run: >
+          ./target/debug/catapult generate
+          --source-dir test_data/test_01
+          --build-dir build_release
+          --generator Ninja
+          --toolchain test_data/toolchain_emscripten.toml
+          --profile Release
+          --package-option zstd:multithread=false
       - run: tree build_release
       - run: cat build_release/build.ninja
       - run: ninja -C build_release -v myexe mytest
@@ -154,28 +168,28 @@ jobs:
 
       - shell: cmd
         run: >
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           && MSBuild build/test_one.sln
       - run: tree /f build
       - run: ./build/x64/Debug/myexe.exe abc def
 
       - shell: cmd
         run: >
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           && MSBuild build/test_one.sln -property:Configuration=MinSizeRel;Platform=x64
       - run: tree /f build
       - run: ./build/x64/MinSizeRel/myexe.exe abc def
 
       - shell: cmd
         run: >
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           && MSBuild build/test_one.sln -property:Configuration=RelWithDebInfo;Platform=x64
       - run: tree /f build
       - run: ./build/x64/RelWithDebInfo/myexe.exe abc def
 
       - shell: cmd
         run: >
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           && MSBuild build/test_one.sln -property:Configuration=Release;Platform=x64
       - run: tree /f build
       - run: ./build/x64/Release/myexe.exe abc def
@@ -188,6 +202,10 @@ jobs:
           choco install
           nasm
           ninja
+      # windows-latest currently ships Visual Studio 18 (MSVC STL 14.52+), which
+      # requires Clang 22+ (STL1000), while the preinstalled LLVM is Clang 20.
+      # Revisit and remove this step once the runner image upgrades LLVM to 22+.
+      - run: choco upgrade llvm -y
       - name: Checkout
         uses: actions/checkout@v6
       - run: cargo build
