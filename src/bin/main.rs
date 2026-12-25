@@ -4,12 +4,10 @@ use std::{env, process::ExitCode};
 
 use clap::{Arg, Command};
 
-use crate::commands::{generate::handle_generate_command, new::handle_new_command};
-
-use catapult::{
-	// commands::new::handle_new_command, //
-	generator::Generator,
-	toolchain,
+use crate::commands::{
+	collate::handle_collate_command,
+	generate::handle_generate_command, //
+	new::handle_new_command,
 };
 
 const SOURCE_DIR: &str = "source-dir";
@@ -32,7 +30,11 @@ fn main() -> ExitCode {
 			}
 		}
 		Some(("generate", sub_matches)) => return handle_generate_command(sub_matches),
-
+		Some(("collate", sub_matches)) => {
+			if handle_collate_command(sub_matches).is_err() {
+				return ExitCode::FAILURE;
+			}
+		}
 		_ => {
 			eprintln!("No subcommand was used");
 			return ExitCode::FAILURE;
@@ -118,6 +120,27 @@ fn build_cli() -> Command {
 						.value_name("<package-name>:<package-option>=<value>")
 						.help("Override a package option")
 						.action(clap::ArgAction::Append),
+				),
+		)
+		.subcommand(
+			Command::new("collate")
+				.hide(true)
+				.arg(Arg::new("dd-out").long("dd-out").required(true))
+				.arg(Arg::new("dep").long("dep").num_args(0..))
+				.arg(Arg::new("transitive-dep").long("transitive-dep").num_args(0..))
+				.arg(
+					Arg::new("module-file-flag")
+						.long("module-file-flag")
+						.num_args(1)
+						.allow_hyphen_values(true),
+				)
+				.arg(Arg::new("module-in").long("module-in").num_args(1..))
+				.arg(Arg::new("cpp-in").long("cpp-in").num_args(1..))
+				.group(
+					clap::ArgGroup::new("scan-inputs")
+						.args(["module-in", "cpp-in"])
+						.required(true)
+						.multiple(true),
 				),
 		)
 }
