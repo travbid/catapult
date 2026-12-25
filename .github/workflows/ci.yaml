@@ -48,6 +48,7 @@ jobs:
     name: "Subcommands: new"
     runs-on: ubuntu-latest
     steps:
+      - run: sudo apt-get update
       - run: >
           sudo apt-get install -y
           llvm
@@ -72,6 +73,7 @@ jobs:
     name: Build and Run (Ubuntu / Ninja / GCC)
     runs-on: ubuntu-latest
     steps:
+      - run: sudo apt-get update
       - run: >
           sudo apt-get install -y
           llvm
@@ -92,6 +94,7 @@ jobs:
     name: Build and Run (Ubuntu / Ninja / Clang)
     runs-on: ubuntu-latest
     steps:
+      - run: sudo apt-get update
       - run: >
           sudo apt-get install -y
           llvm
@@ -121,6 +124,7 @@ jobs:
     name: Build and Run (Ubuntu / Ninja / Emscripten)
     runs-on: ubuntu-latest
     steps:
+      - run: sudo apt-get update
       - run: >
           sudo apt-get install -y
           ninja-build

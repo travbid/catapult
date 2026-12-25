@@ -4,6 +4,7 @@ cmake_policy(SET CMP0091 NEW)
 
 project(test_one C CXX ASM_NASM)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(submodules/blobject)
