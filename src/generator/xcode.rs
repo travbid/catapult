@@ -2497,11 +2497,17 @@ fn test_pbxproj_generation() {
 	let mut buf = Vec::new();
 	project_nodes.write(&mut buf, &project.info.name).unwrap();
 	let xcodeproj_str = String::from_utf8(buf).unwrap();
-	let expected = include_str!("./xcode_test_01.pbxproj");
+	// The generator resolves project.info.path with std::path::absolute.
+	// On Windows, std::path::absolute rewrites "/path/to/basic" to a path with a drive letter and backslashes.
+	let expected_project_dir = std::path::absolute(&project.info.path)
+		.unwrap()
+		.to_string_lossy()
+		.into_owned();
+	let expected = include_str!("./xcode_test_01.pbxproj").replace("/path/to/basic", &expected_project_dir);
 	// for (counter, line) in xcodeproj_str.lines().enumerate() {
 	// 	println!("{}:{}", counter, line);
 	// }
-	assert_eq!(xcodeproj_str, expected, "{}", diff_at(&xcodeproj_str, expected));
+	assert_eq!(xcodeproj_str, expected, "{}", diff_at(&xcodeproj_str, &expected));
 }
 
 #[test]

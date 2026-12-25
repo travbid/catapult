@@ -26,9 +26,18 @@ jobs:
         uses: actions/checkout@v6
       - run: cargo fmt --check --verbose
 
-  test:
-    name: Cargo Test
+  test-ubuntu:
+    name: Cargo Test (Ubuntu)
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - run: rustc --version
+      - run: cargo test
+
+  test-windows:
+    name: Cargo Test (Windows)
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
