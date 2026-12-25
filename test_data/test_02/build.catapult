@@ -1,0 +1,36 @@
+mylib_helper = add_static_library(
+    name = "mylib_helper",
+    sources = ["mylib_helper.cppm", "mylib_helper.cpp"],
+)
+
+mylib = add_shared_library(
+    name = "mylib",
+    sources = ["mylib.cppm", "mylib.cpp"],
+    defines_private = ["MYLIB_SHARED"],
+    link_private = [mylib_helper, my_depend.my_depend_lib],
+)
+
+print('--- ' + str(mylib))
+print('=== Global: ' + str(GLOBAL))
+print('=== Options: ' + str(GLOBAL.global_options))
+print('=== C Standard: ' + str(GLOBAL.global_options.c_standard))
+print('=== Toolchain: ' + str(GLOBAL.toolchain))
+
+c_compiler = GLOBAL.toolchain.c_compiler
+print('=== C Compiler: ' + str(c_compiler))
+print('=== C Compiler ID: ' + str(c_compiler and c_compiler.id))
+print('=== C Compiler Version string: ' + str(c_compiler and c_compiler.version.str))
+
+myexe = add_executable(
+    name = "myexe",
+    sources = ["main.cpp"],
+    link = [
+        mylib,
+        zstd.zstd,
+        blobject.blobject,
+        nasmproj.nasmobjs
+    ],
+    defines = ['MY_DEFINE="myexe defined"']
+)
+
+print('--- ' + str(myexe))

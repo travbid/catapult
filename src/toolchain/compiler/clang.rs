@@ -1,4 +1,10 @@
-use super::{Compiler, ExeLinker};
+use super::{
+	Compiler, //
+	CppModuleBmiStrategy,
+	CppModulesCapability,
+	ExeLinker,
+	ScanDeps,
+};
 
 pub(crate) struct Clang {
 	pub(super) cmd: Vec<String>,
@@ -70,6 +76,22 @@ impl Compiler for Clang {
 			true => None,
 			false => Some("-fPIE".to_owned()),
 		}
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
+		Some(CppModulesCapability {
+			scan_deps: ScanDeps::External {
+				driver_args: vec!["--format=p1689".to_owned()],
+				output_flag: "-o".to_owned(),
+			},
+			bmi_strategy: CppModuleBmiStrategy::Precompile {
+				precompile_flag: "--precompile".to_owned(),
+				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
+				bmi_obj_flags: vec!["-Wno-unused-command-line-argument".to_owned()],
+				module_file_flag: "-fmodule-file={}={}".to_owned(),
+				bmi_extension: ".pcm".to_owned(),
+			},
+		})
 	}
 }
 

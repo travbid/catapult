@@ -1,4 +1,4 @@
-use super::{Compiler, ExeLinker};
+use super::{Compiler, CppModulesCapability, ExeLinker};
 
 pub(crate) struct Gcc {
 	pub(super) cmd: Vec<String>,
@@ -63,6 +63,10 @@ impl Compiler for Gcc {
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
 		Some("-fPIE".to_owned())
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
+		None
 	}
 }
 

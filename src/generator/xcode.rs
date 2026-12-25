@@ -1457,6 +1457,9 @@ fn new_native_target_common(
 	if generator_vars.is_some() {
 		return Err("generator_vars are not supported with Xcode generator".to_owned());
 	}
+	if !sources.cppm.is_empty() {
+		return Err(format!("C++20 modules are not supported by the Xcode generator in target: {}", target.name()));
+	}
 
 	let mut dependencies = Vec::new();
 	let mut framework_build_files = Vec::new();
@@ -2369,6 +2372,9 @@ fn test_pbxproj_generation() {
 		fn position_independent_executable_flag(&self) -> Option<String> {
 			Some("-fPIE".to_owned())
 		}
+		fn cpp_modules(&self) -> Option<crate::toolchain::compiler::CppModulesCapability> {
+			None
+		}
 	}
 	impl ExeLinker for TestCompiler {
 		fn cmd(&self) -> Vec<String> {
@@ -2459,6 +2465,7 @@ fn test_pbxproj_generation() {
 		xcode_platforms: vec!["arm64".to_owned(), "x86_64".to_owned()],
 		c_compiler: None,
 		cpp_compiler: Some(Box::new(TestCompiler {})),
+		scan_deps: None,
 		nasm_assembler: None,
 		static_linker: Some(vec!["llvm-ar".to_owned()]),
 		shared_linker: None,

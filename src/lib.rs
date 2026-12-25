@@ -1,3 +1,4 @@
+pub mod cpp_modules;
 mod executable;
 pub mod generator;
 mod interface_library;

@@ -622,6 +622,9 @@ fn make_vcxproj(
 ) -> Result<VsProject, String> {
 	let target_name = &target_data.name;
 	let sources = &target_data.sources;
+	if !sources.cppm.is_empty() {
+		return Err(format!("C++20 modules are not supported by the MSVC generator in target: {}", target_name));
+	}
 
 	log::debug!("make_vcxproj: {target_name}");
 
@@ -694,6 +697,9 @@ fn make_vcxproj(
 			StarGeneratorVars::default()
 		};
 		let generator_sources = Sources::from_slice(&generator_vars.sources, &project_info.path)?;
+		if !generator_sources.cppm.is_empty() {
+			return Err(format!("C++20 modules are not supported by the MSVC generator in target: {}", target_name));
+		}
 		has_nasm |= !generator_sources.nasm.is_empty();
 		let sources_gen = sources.extended_with(&generator_sources);
 		let includes_gen = target_data

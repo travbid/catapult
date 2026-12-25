@@ -1,0 +1,13 @@
+[package]
+name = "test_two"
+
+[dependencies]
+blobject = { path = "submodules/blobject" }
+mydep = { path = "submodules/my_depend", options = { build_tests = true, foo = "bar" } }
+nasmproj = { path = "submodules/nasmproj" }
+zstd = { version = "1.5.5", registry = "https://catapult.trav.bid:6400/api", channel = "travbid/main"}
+
+[options]
+c_standard = "23"
+cpp_standard = "23"
+position_independent_code = true
