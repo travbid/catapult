@@ -12,6 +12,28 @@ const GCC_ID: &str = "gcc version ";
 const NASM_ID: &str = "NASM version ";
 const TARGET_PREFIX: &str = "Target: ";
 
+pub(crate) enum ScanDeps {
+	External {
+		driver_args: Vec<String>,
+		output_flag: String,
+	},
+}
+
+pub struct CppModulesCapability {
+	pub(crate) scan_deps: ScanDeps,
+	pub bmi_strategy: CppModuleBmiStrategy,
+}
+
+pub enum CppModuleBmiStrategy {
+	Precompile {
+		precompile_flag: String,
+		interface_lang_flags: Vec<String>,
+		bmi_obj_flags: Vec<String>,
+		module_file_flag: String,
+		bmi_extension: String,
+	},
+}
+
 pub trait Assembler {
 	fn id(&self) -> String;
 	fn version(&self) -> String;
@@ -33,6 +55,8 @@ pub trait Compiler {
 	fn cpp_std_flag(&self, std: &str) -> Result<String, String>;
 	fn position_independent_code_flag(&self) -> Option<String>;
 	fn position_independent_executable_flag(&self) -> Option<String>;
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability>;
 }
 
 pub trait StaticLinker {

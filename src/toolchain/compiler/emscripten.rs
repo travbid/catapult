@@ -1,4 +1,4 @@
-use super::{Compiler, ExeLinker};
+use super::{Compiler, CppModulesCapability, ExeLinker};
 
 pub(crate) struct Emscripten {
 	pub(super) cmd: Vec<String>,
@@ -62,6 +62,10 @@ impl Compiler for Emscripten {
 	}
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
+		None
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		None
 	}
 }

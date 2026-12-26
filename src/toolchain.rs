@@ -19,6 +19,7 @@ pub struct ToolchainFile {
 	xcode_platforms: Option<Vec<String>>,
 	c_compiler: Option<Vec<String>>,
 	cpp_compiler: Option<Vec<String>>,
+	scan_deps: Option<Vec<String>>,
 	nasm_assembler: Option<Vec<String>>,
 	static_linker: Option<Vec<String>>,
 	shared_linker: Option<Vec<String>>,
@@ -33,6 +34,7 @@ pub struct Toolchain {
 	pub xcode_platforms: Vec<String>,
 	pub c_compiler: Option<Box<dyn Compiler>>,
 	pub cpp_compiler: Option<Box<dyn Compiler>>,
+	pub scan_deps: Option<Vec<String>>,
 	pub nasm_assembler: Option<Box<dyn Assembler>>,
 	pub static_linker: Option<Vec<String>>,
 	pub shared_linker: Option<Vec<String>>,
@@ -147,6 +149,7 @@ pub fn get_toolchain(toolchain_path: &Path, for_msvc: bool) -> Result<Toolchain,
 			None => None,
 		}
 	};
+	let scan_deps = toolchain_file.scan_deps;
 	let static_linker = toolchain_file.static_linker;
 
 	let shared_linker = toolchain_file.shared_linker;
@@ -179,6 +182,7 @@ pub fn get_toolchain(toolchain_path: &Path, for_msvc: bool) -> Result<Toolchain,
 		nasm_assembler,
 		c_compiler,
 		cpp_compiler,
+		scan_deps,
 		static_linker,
 		shared_linker,
 		exe_linker,
