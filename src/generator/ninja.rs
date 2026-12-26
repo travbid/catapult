@@ -254,54 +254,106 @@ impl NinjaBuild {
 	}
 }
 
+fn quote_shell_arg(arg: &str) -> String {
+	#[cfg(windows)]
+	{
+		if !arg.is_empty()
+			&& !arg.chars().any(|ch| {
+				ch.is_whitespace()
+					|| matches!(ch, '"' | '&' | '|' | '<' | '>' | '^' | '(' | ')' | '%' | '!' | ';' | ',')
+			}) {
+			return arg.to_owned();
+		}
+		let mut quoted = String::with_capacity(arg.len() + 2);
+		quoted.push('"');
+		let mut backslashes = 0usize;
+		for ch in arg.chars() {
+			if ch == '\\' {
+				backslashes += 1;
+			} else if ch == '"' {
+				for _ in 0..(backslashes * 2 + 1) {
+					quoted.push('\\');
+				}
+				quoted.push('"');
+				backslashes = 0;
+			} else {
+				for _ in 0..backslashes {
+					quoted.push('\\');
+				}
+				backslashes = 0;
+				quoted.push(ch);
+			}
+		}
+		for _ in 0..(backslashes * 2) {
+			quoted.push('\\');
+		}
+		quoted.push('"');
+		quoted
+	}
+	#[cfg(not(windows))]
+	{
+		if !arg.is_empty()
+			&& arg.chars().all(|ch| {
+				ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-' | '+' | '=' | ':' | '@' | ',')
+			}) {
+			return arg.to_owned();
+		}
+		format!("'{}'", arg.replace('\'', "'\\''"))
+	}
+}
+
+fn quote_rule_arg(arg: &str) -> String {
+	quote_shell_arg(arg).replace('$', "$$")
+}
+
 fn compile_c_object(compiler: &dyn Compiler) -> NinjaRule {
-	let mut command = compiler.cmd();
+	let mut command: Vec<String> = compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec!["$DEFINES".to_string(), "$INCLUDES".to_string(), "$FLAGS".to_string()]);
 	// command.extend(compiler.compiler_flags(msvc_runtime));
-	command.extend(compiler.depfile_flags("$out", "$DEP_FILE"));
+	command.extend(compiler.depfile_flags("$out", "$out.d"));
 	command.extend(vec![compiler.out_flag(), "$out".to_owned()]);
 	command.extend(vec!["-c".to_string(), "$in".to_string()]);
 	NinjaRule {
 		name: String::from("compile_c_object"),
 		command,
-		depfile: Some("$DEP_FILE".to_owned()),
+		depfile: Some("$out.d".to_owned()),
 		deps: Some(NinjaDeps::Gcc),
 		description: Some("Compiling C object $out".to_owned()),
 		..Default::default()
 	}
 }
 fn compile_cpp_object(compiler: &dyn Compiler) -> NinjaRule {
-	let mut command = compiler.cmd();
+	let mut command: Vec<String> = compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec!["$DEFINES".to_string(), "$INCLUDES".to_string(), "$FLAGS".to_string()]);
-	command.extend(compiler.depfile_flags("$out", "$DEP_FILE"));
+	command.extend(compiler.depfile_flags("$out", "$out.d"));
 	command.extend(vec![compiler.out_flag(), "$out".to_owned()]);
 	command.extend(vec!["-c".to_string(), "$in".to_string()]);
 	NinjaRule {
 		name: String::from("compile_cpp_object"),
 		command,
-		depfile: Some("$DEP_FILE".to_owned()),
+		depfile: Some("$out.d".to_owned()),
 		deps: Some(NinjaDeps::Gcc),
 		description: Some("Compiling C++ object $out".to_owned()),
 		..Default::default()
 	}
 }
 fn assemble_nasm_object(assembler: &dyn Assembler) -> NinjaRule {
-	let mut command = assembler.cmd();
+	let mut command: Vec<String> = assembler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec!["$DEFINES".to_string(), "$INCLUDES".to_string(), "$FLAGS".to_string()]);
-	command.extend(assembler.depfile_flags("$out", "$DEP_FILE"));
+	command.extend(assembler.depfile_flags("$out", "$out.d"));
 	command.extend(vec![assembler.out_flag(), "$out".to_owned()]);
 	command.extend(vec!["$in".to_string()]);
 	NinjaRule {
 		name: String::from("assemble_nasm_object"),
 		command,
-		depfile: Some("$DEP_FILE".to_owned()),
+		depfile: Some("$out.d".to_owned()),
 		deps: Some(NinjaDeps::Gcc),
 		description: Some("Assembling NASM object $out".to_owned()),
 		..Default::default()
 	}
 }
 fn link_static_lib(static_linker: &[String]) -> NinjaRule {
-	let mut command = static_linker.to_owned();
+	let mut command: Vec<String> = static_linker.iter().map(|arg| quote_rule_arg(arg)).collect();
 	command.extend(vec!["$out".to_string(), "$LINK_FLAGS".to_string(), "$in".to_string()]);
 	NinjaRule {
 		name: String::from("link_static_lib"),
@@ -311,7 +363,7 @@ fn link_static_lib(static_linker: &[String]) -> NinjaRule {
 	}
 }
 fn link_shared(shared_linker: &[String]) -> NinjaRule {
-	let mut command = shared_linker.to_owned();
+	let mut command: Vec<String> = shared_linker.iter().map(|arg| quote_rule_arg(arg)).collect();
 	command.extend(vec![
 		"$LINK_FLAGS".to_string(),
 		"$in".to_string(),
@@ -327,7 +379,7 @@ fn link_shared(shared_linker: &[String]) -> NinjaRule {
 	}
 }
 fn link_exe(exe_linker: &dyn ExeLinker) -> NinjaRule {
-	let mut command = exe_linker.cmd();
+	let mut command: Vec<String> = exe_linker.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec![
 		"$LINK_FLAGS".to_string(),
 		"$in".to_string(),
@@ -917,7 +969,6 @@ fn add_obj_source(
 ) -> NinjaBuild {
 	log::debug!("Ninja::add_obj_source() {}", out_tgt.as_str());
 	linker_inputs.push(out_tgt.clone());
-	let dep_file = format!("{}.d", out_tgt.as_str());
 	NinjaBuild {
 		inputs: vec![input],
 		output_targets: vec![out_tgt],
@@ -930,10 +981,9 @@ fn add_obj_source(
 				source_data
 					.includes
 					.iter()
-					.map(|x| "-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))
+					.map(|x| quote_shell_arg(&("-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))))
 					.collect(),
 			),
-			("DEP_FILE".to_owned(), vec![dep_file]),
 		]),
 		..Default::default()
 	}
@@ -1240,14 +1290,15 @@ fn test_position_independent_code() {
 }
 
 #[test]
-fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
-	use crate::misc::{SourcePath, Sources};
-
+fn test_ninja_path_escaping() {
 	assert_eq!(NinjaPath::new(r"C:\build dir\a$b.pcm").unwrap().escape(), r"C$:\build$ dir\a$$b.pcm");
 	assert!(NinjaPath::new("bad\npath").is_err());
 	assert!(NinjaPath::new("bad\rpath").is_err());
 	assert!(NinjaPath::new("bad|path").is_err());
+}
 
+#[test]
+fn test_ninja_build_formatting() {
 	let build = NinjaBuild {
 		inputs: vec![NinjaPath::new("in.cpp").unwrap()],
 		implicit_inputs: vec![NinjaPath::new("in.modmap").unwrap()],
@@ -1274,13 +1325,27 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 	let mut obj_inputs = Vec::new();
 	let obj_build = add_obj_source(
 		NinjaPath::new(r"C:\src\a$b.cpp").unwrap(),
-		&SourceData { includes: Vec::new(), defines: Vec::new() },
+		&SourceData {
+			includes: vec![PathBuf::from("my include dir")],
+			defines: Vec::new(),
+		},
 		NinjaPath::new(r"C:\build\a$b.o").unwrap(),
 		"compile_cpp_object".to_owned(),
-		Vec::new(),
+		vec!["-DFOO=a$b".to_owned()],
 		&mut obj_inputs,
 	);
-	assert!(obj_build.as_string().contains("  DEP_FILE = C:\\build\\a$$b.o.d\n"));
+	let obj_build_str = obj_build.as_string();
+	assert!(obj_build_str.contains("  FLAGS = -DFOO=a$$b\n"));
+	assert!(!obj_build_str.contains("DEP_FILE"));
+	assert!(obj_build_str.contains(&format!("  INCLUDES = {}\n", quote_shell_arg("-Imy include dir"))));
+
+	let cpp_rule_str = compile_cpp_object(&TestCompiler { target: "x86_64-unknown-linux-gnu", pic: false }).as_string();
+	assert!(cpp_rule_str.contains("  depfile = $out.d\n"));
+}
+
+#[test]
+fn test_windows_shared_lib_implicit_import_lib() {
+	use crate::misc::{SourcePath, Sources};
 
 	let project = Arc::new_cyclic(|weak_parent| Project {
 		info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
@@ -1344,4 +1409,27 @@ fn test_windows_shared_lib_implicit_import_lib_and_build_formatting() {
 		dll_path.display(),
 		lib_path.display()
 	)));
+}
+
+#[test]
+fn test_quote_shell_and_rule_args() {
+	#[cfg(windows)]
+	{
+		assert_eq!(quote_shell_arg(r"C:\plain\path.json"), r"C:\plain\path.json");
+		assert_eq!(quote_shell_arg(r"C:\my dir\file.json"), r#""C:\my dir\file.json""#);
+		assert_eq!(quote_shell_arg(r"C:\my dir\"), r#""C:\my dir\\""#);
+		assert_eq!(quote_shell_arg(r#"a "b" c"#), r#""a \"b\" c""#);
+		assert_eq!(quote_rule_arg(r"C:\my $dir\tool.exe"), r#""C:\my $$dir\tool.exe""#);
+	}
+	#[cfg(not(windows))]
+	{
+		assert_eq!(quote_shell_arg("/tmp/my $dir/o'brien"), "'/tmp/my $dir/o'\\''brien'");
+		assert_eq!(quote_shell_arg("/tmp/plain/path.json"), "/tmp/plain/path.json");
+		assert_eq!(quote_rule_arg("/tmp/my $dir/tool"), "'/tmp/my $$dir/tool'");
+	}
+	assert!(
+		link_static_lib(&["/my dir/$ar".to_owned(), "qc".to_owned()])
+			.as_string()
+			.contains(&format!("  command = {} qc ", quote_rule_arg("/my dir/$ar")))
+	);
 }
