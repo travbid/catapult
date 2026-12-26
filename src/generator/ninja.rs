@@ -504,13 +504,17 @@ impl Ninja {
 	}
 }
 
+struct CompiledSources {
+	build_lines: Vec<NinjaBuild>,
+	linker_inputs: Vec<NinjaPath>,
+}
+
 fn add_static_lib_target(
 	lib: &Arc<StaticLibrary>,
 	generator_opts: &GeneratorOpts,
 	state: &mut NinjaGenerationState,
 ) -> Result<Vec<NinjaPath>, String> {
 	let GeneratorOpts { toolchain, build_dir, target_platform, star_context, .. } = generator_opts;
-	let mut linker_inputs = Vec::<NinjaPath>::new();
 
 	let generator_vars = if let Some(gen_func) = &lib.generator_vars {
 		eval_vars(gen_func, star_context.clone(), "generator_vars")?
@@ -532,7 +536,14 @@ fn add_static_lib_target(
 
 	let source_data = SourceData { includes, defines };
 
-	add_obj_sources(TargetType::Lib, &sources, generator_opts, lib.as_ref(), &source_data, state, &mut linker_inputs)?;
+	let compiled = compile_target_sources(
+		TargetType::Lib,
+		&sources,
+		generator_opts,
+		lib.as_ref(),
+		&source_data,
+		&mut state.rules,
+	)?;
 
 	let out_name =
 		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.static_lib_ext)?;
@@ -556,8 +567,9 @@ fn add_static_lib_target(
 		}
 	};
 	let link_flags = Vec::new();
+	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
-		inputs: linker_inputs,
+		inputs: compiled.linker_inputs,
 		output_targets: output_targets.clone(),
 		rule_name,
 		keyval_set: HashMap::from([("LINK_FLAGS".to_string(), link_flags)]),
@@ -578,7 +590,6 @@ fn add_object_lib_target(
 	state: &mut NinjaGenerationState,
 ) -> Result<Vec<NinjaPath>, String> {
 	let GeneratorOpts { star_context, .. } = generator_opts;
-	let mut linker_inputs = Vec::<NinjaPath>::new();
 
 	let generator_vars = if let Some(gen_func) = &lib.generator_vars {
 		eval_vars(gen_func, star_context.clone(), "generator_vars")?
@@ -600,21 +611,29 @@ fn add_object_lib_target(
 
 	let source_data = SourceData { includes, defines };
 
-	add_obj_sources(TargetType::Lib, &sources, generator_opts, lib.as_ref(), &source_data, state, &mut linker_inputs)?;
+	let mut compiled = compile_target_sources(
+		TargetType::Lib,
+		&sources,
+		generator_opts,
+		lib.as_ref(),
+		&source_data,
+		&mut state.rules,
+	)?;
 
 	for link in &lib.public_links_recursive() {
 		match link {
 			LinkPtr::Static(_) | LinkPtr::Shared(_) => {
 				for link_path in ensure_link_target(link, generator_opts, state)? {
-					if !linker_inputs.contains(link_path) {
-						linker_inputs.push(link_path.clone());
+					if !compiled.linker_inputs.contains(link_path) {
+						compiled.linker_inputs.push(link_path.clone());
 					}
 				}
 			}
 			LinkPtr::Object(_) | LinkPtr::Interface(_) => {}
 		}
 	}
-	Ok(linker_inputs)
+	state.build_lines.extend(compiled.build_lines);
+	Ok(compiled.linker_inputs)
 	// Omit phony rules for object libraries
 }
 
@@ -626,7 +645,6 @@ fn add_shared_lib_target(
 	let GeneratorOpts { toolchain, build_dir, target_platform, star_context, .. } = generator_opts;
 
 	log::debug!("   shared lib target: {}", lib.name);
-	let mut linker_inputs = Vec::<NinjaPath>::new();
 
 	let generator_vars = if let Some(gen_func) = &lib.generator_vars {
 		eval_vars(gen_func, star_context.clone(), "generator_vars")?
@@ -648,8 +666,16 @@ fn add_shared_lib_target(
 
 	let source_data = SourceData { includes, defines };
 
-	add_obj_sources(TargetType::Lib, &sources, generator_opts, lib.as_ref(), &source_data, state, &mut linker_inputs)?;
+	let compiled = compile_target_sources(
+		TargetType::Lib,
+		&sources,
+		generator_opts,
+		lib.as_ref(),
+		&source_data,
+		&mut state.rules,
+	)?;
 
+	let mut linker_inputs = compiled.linker_inputs;
 	for link in &lib.internal_links() {
 		let link_outputs = ensure_link_target(link, generator_opts, state)?;
 		linker_inputs.extend_from_slice(link_outputs);
@@ -688,6 +714,7 @@ fn add_shared_lib_target(
 	} else {
 		Vec::new()
 	};
+	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
 		output_targets: vec![runtime_artifact_path.clone()],
@@ -720,7 +747,6 @@ fn add_executable_target(
 	} = generator_opts;
 
 	log::debug!("   exe target: {}", exe.name);
-	let mut linker_inputs = Vec::<NinjaPath>::new();
 
 	let generator_vars = if let Some(gen_func) = &exe.generator_vars {
 		eval_vars(gen_func, star_context.clone(), "generator_vars")?
@@ -742,8 +768,16 @@ fn add_executable_target(
 
 	let source_data = SourceData { includes, defines };
 
-	add_obj_sources(TargetType::Exe, &sources, generator_opts, exe.as_ref(), &source_data, state, &mut linker_inputs)?;
+	let compiled = compile_target_sources(
+		TargetType::Exe,
+		&sources,
+		generator_opts,
+		exe.as_ref(),
+		&source_data,
+		&mut state.rules,
+	)?;
 
+	let mut linker_inputs = compiled.linker_inputs;
 	let mut rpaths = IndexSet::new();
 	for link in &exe.links {
 		let link_outputs = ensure_link_target(link, generator_opts, state)?;
@@ -805,6 +839,7 @@ fn add_executable_target(
 	let mut link_flags = link_exe_flags.clone();
 	link_flags.extend(exe.internal_link_flags());
 	let out_name = output_path(build_dir, &exe.project().info.name, exe.output_name(), &target_platform.exe_ext)?;
+	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
 		output_targets: vec![out_name.clone()],
@@ -851,26 +886,27 @@ enum TargetType {
 	Lib,
 }
 
-fn add_obj_sources(
+fn compile_target_sources(
 	target_type: TargetType,
 	sources: &Sources,
 	generator_opts: &GeneratorOpts,
 	target: &dyn Target,
 	source_data: &SourceData,
-	state: &mut NinjaGenerationState,
-	linker_inputs: &mut Vec<NinjaPath>,
-) -> Result<(), String> {
+	rules: &mut NinjaRules,
+) -> Result<CompiledSources, String> {
 	let GeneratorOpts {
 		toolchain, build_dir, profile, global_opts, target_platform, ..
 	} = generator_opts;
+	let mut build_lines = Vec::<NinjaBuild>::new();
+	let mut linker_inputs = Vec::<NinjaPath>::new();
 
 	if !sources.c.is_empty() {
 		let c_compiler = get_c_compiler(toolchain, target.name())?;
-		let rule_compile_c = if let Some(rule) = &state.rules.compile_c_object {
+		let rule_compile_c = if let Some(rule) = &rules.compile_c_object {
 			rule
 		} else {
-			state.rules.compile_c_object = Some(compile_c_object(c_compiler));
-			state.rules.compile_c_object.as_ref().unwrap()
+			rules.compile_c_object = Some(compile_c_object(c_compiler));
+			rules.compile_c_object.as_ref().unwrap()
 		};
 		let mut c_compile_opts = profile.c_compile_flags.clone();
 		if let Some(c_std) = &global_opts.c_standard {
@@ -885,29 +921,31 @@ fn add_obj_sources(
 			}
 		}
 		for src in &sources.c {
-			state.build_lines.push(add_obj_source(
-				input_path(&src.full, &target.project().info.path)?,
+			let input = input_path(&src.full, &target.project().info.path)?;
+			let out_tgt = output_subfolder_path(
+				build_dir,
+				&target.project().info.name,
+				target.name(),
+				&src.name,
+				&target_platform.obj_ext,
+			)?;
+			linker_inputs.push(out_tgt.clone());
+			build_lines.push(compile_obj_source(
+				input,
 				source_data,
-				output_subfolder_path(
-					build_dir,
-					&target.project().info.name,
-					target.name(),
-					&src.name,
-					&target_platform.obj_ext,
-				)?,
+				out_tgt,
 				rule_compile_c.name.clone(),
 				c_compile_opts.clone(),
-				linker_inputs,
 			));
 		}
 	}
 	if !sources.cpp.is_empty() {
 		let cpp_compiler = get_cpp_compiler(toolchain, target.name())?;
-		let rule_compile_cpp = if let Some(rule) = &state.rules.compile_cpp_object {
+		let rule_compile_cpp = if let Some(rule) = &rules.compile_cpp_object {
 			rule
 		} else {
-			state.rules.compile_cpp_object = Some(compile_cpp_object(cpp_compiler));
-			state.rules.compile_cpp_object.as_ref().unwrap()
+			rules.compile_cpp_object = Some(compile_cpp_object(cpp_compiler));
+			rules.compile_cpp_object.as_ref().unwrap()
 		};
 		let mut cpp_compile_opts = profile.cpp_compile_flags.clone();
 		if let Some(cpp_std) = &global_opts.cpp_standard {
@@ -922,61 +960,63 @@ fn add_obj_sources(
 			}
 		}
 		for src in &sources.cpp {
-			state.build_lines.push(add_obj_source(
-				input_path(&src.full, &target.project().info.path)?,
+			let input = input_path(&src.full, &target.project().info.path)?;
+			let out_tgt = output_subfolder_path(
+				build_dir,
+				&target.project().info.name,
+				target.name(),
+				&src.name,
+				&target_platform.obj_ext,
+			)?;
+			linker_inputs.push(out_tgt.clone());
+			build_lines.push(compile_obj_source(
+				input,
 				source_data,
-				output_subfolder_path(
-					build_dir,
-					&target.project().info.name,
-					target.name(),
-					&src.name,
-					&target_platform.obj_ext,
-				)?,
+				out_tgt,
 				rule_compile_cpp.name.clone(),
 				cpp_compile_opts.clone(),
-				linker_inputs,
 			));
 		}
 	}
 	if !sources.nasm.is_empty() {
 		let nasm_assembler = get_nasm_assembler(toolchain, target.name())?;
-		let rule = if let Some(rule) = &state.rules.assemble_nasm_object {
+		let rule = if let Some(rule) = &rules.assemble_nasm_object {
 			rule
 		} else {
-			state.rules.assemble_nasm_object = Some(assemble_nasm_object(nasm_assembler));
-			state.rules.assemble_nasm_object.as_ref().unwrap()
+			rules.assemble_nasm_object = Some(assemble_nasm_object(nasm_assembler));
+			rules.assemble_nasm_object.as_ref().unwrap()
 		};
 		let nasm_assemble_opts = &profile.nasm_assemble_flags;
 		for src in &sources.nasm {
-			state.build_lines.push(add_obj_source(
-				input_path(&src.full, &target.project().info.path)?,
+			let input = input_path(&src.full, &target.project().info.path)?;
+			let out_tgt = output_subfolder_path(
+				build_dir,
+				&target.project().info.name,
+				target.name(),
+				&src.name,
+				&target_platform.obj_ext,
+			)?;
+			linker_inputs.push(out_tgt.clone());
+			build_lines.push(compile_obj_source(
+				input,
 				source_data,
-				output_subfolder_path(
-					build_dir,
-					&target.project().info.name,
-					target.name(),
-					&src.name,
-					&target_platform.obj_ext,
-				)?,
+				out_tgt,
 				rule.name.clone(),
 				nasm_assemble_opts.clone(),
-				linker_inputs,
 			));
 		}
 	}
-	Ok(())
+	Ok(CompiledSources { build_lines, linker_inputs })
 }
 
-fn add_obj_source(
+fn compile_obj_source(
 	input: NinjaPath,
 	source_data: &SourceData,
 	out_tgt: NinjaPath,
 	rule_name: String,
 	compile_options: Vec<String>,
-	linker_inputs: &mut Vec<NinjaPath>,
 ) -> NinjaBuild {
-	log::debug!("Ninja::add_obj_source() {}", out_tgt.as_str());
-	linker_inputs.push(out_tgt.clone());
+	log::debug!("compile_obj_source() {}", out_tgt.as_str());
 	NinjaBuild {
 		inputs: vec![input],
 		output_targets: vec![out_tgt],
@@ -1323,8 +1363,7 @@ fn test_ninja_build_formatting() {
 	};
 	assert_eq!(empty_inputs_build.as_string(), "build out.o: compile_cpp_object || target.dd\n\n");
 
-	let mut obj_inputs = Vec::new();
-	let obj_build = add_obj_source(
+	let obj_build = compile_obj_source(
 		NinjaPath::new(r"C:\src\a$b.cpp").unwrap(),
 		&SourceData {
 			includes: vec![PathBuf::from("my include dir")],
@@ -1333,7 +1372,6 @@ fn test_ninja_build_formatting() {
 		NinjaPath::new(r"C:\build\a$b.o").unwrap(),
 		"compile_cpp_object".to_owned(),
 		vec!["-DFOO=a$b".to_owned()],
-		&mut obj_inputs,
 	);
 	let obj_build_str = obj_build.as_string();
 	assert!(obj_build_str.contains("  FLAGS = -DFOO=a$$b\n"));
