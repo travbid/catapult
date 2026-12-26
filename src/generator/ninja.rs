@@ -838,6 +838,14 @@ fn ensure_link_target<'a>(
 	Ok(&state.link_targets[link])
 }
 
+fn include_flags(source_data: &SourceData) -> Vec<String> {
+	source_data
+		.includes
+		.iter()
+		.map(|x| quote_shell_arg(&("-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))))
+		.collect()
+}
+
 enum TargetType {
 	Exe,
 	Lib,
@@ -976,14 +984,7 @@ fn add_obj_source(
 		keyval_set: HashMap::from([
 			("DEFINES".to_string(), transform_defines(&source_data.defines)),
 			("FLAGS".to_string(), compile_options),
-			(
-				"INCLUDES".to_owned(),
-				source_data
-					.includes
-					.iter()
-					.map(|x| quote_shell_arg(&("-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))))
-					.collect(),
-			),
+			("INCLUDES".to_owned(), include_flags(source_data)),
 		]),
 		..Default::default()
 	}
