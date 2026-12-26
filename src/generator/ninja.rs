@@ -1,7 +1,6 @@
 use core::default::Default;
 use std::{
-	collections::{HashMap, HashSet},
-	hash::Hash,
+	collections::HashMap,
 	io::Write,
 	path::{Path, PathBuf}, //
 	sync::Arc,
@@ -611,7 +610,7 @@ fn add_object_lib_target(
 
 	let source_data = SourceData { includes, defines };
 
-	let mut compiled = compile_target_sources(
+	let compiled = compile_target_sources(
 		TargetType::Lib,
 		&sources,
 		generator_opts,
@@ -620,20 +619,18 @@ fn add_object_lib_target(
 		&mut state.rules,
 	)?;
 
+	let mut linker_inputs: IndexSet<_> = compiled.linker_inputs.into_iter().collect();
 	for link in &lib.public_links_recursive() {
 		match link {
 			LinkPtr::Static(_) | LinkPtr::Shared(_) => {
-				for link_path in ensure_link_target(link, generator_opts, state)? {
-					if !compiled.linker_inputs.contains(link_path) {
-						compiled.linker_inputs.push(link_path.clone());
-					}
-				}
+				let link_outputs = ensure_link_target(link, generator_opts, state)?;
+				linker_inputs.extend(link_outputs.iter().cloned());
 			}
 			LinkPtr::Object(_) | LinkPtr::Interface(_) => {}
 		}
 	}
 	state.build_lines.extend(compiled.build_lines);
-	Ok(compiled.linker_inputs)
+	Ok(linker_inputs.into_iter().collect())
 	// Omit phony rules for object libraries
 }
 
@@ -675,13 +672,12 @@ fn add_shared_lib_target(
 		&mut state.rules,
 	)?;
 
-	let mut linker_inputs = compiled.linker_inputs;
+	let mut linker_inputs: IndexSet<_> = compiled.linker_inputs.into_iter().collect();
 	for link in &lib.internal_links() {
 		let link_outputs = ensure_link_target(link, generator_opts, state)?;
-		linker_inputs.extend_from_slice(link_outputs);
+		linker_inputs.extend(link_outputs.iter().cloned());
 	}
-	// Prevent the same lib from being added to the command more than once.
-	let linker_inputs = deduplicate(linker_inputs);
+	let linker_inputs = linker_inputs.into_iter().collect();
 	let rule_name = match &state.rules.link_shared {
 		Some(x) => x.name.clone(),
 		None => {
@@ -777,11 +773,11 @@ fn add_executable_target(
 		&mut state.rules,
 	)?;
 
-	let mut linker_inputs = compiled.linker_inputs;
+	let mut linker_inputs: IndexSet<_> = compiled.linker_inputs.into_iter().collect();
 	let mut rpaths = IndexSet::new();
 	for link in &exe.links {
 		let link_outputs = ensure_link_target(link, generator_opts, state)?;
-		linker_inputs.extend_from_slice(link_outputs);
+		linker_inputs.extend(link_outputs.iter().cloned());
 
 		match link {
 			LinkPtr::Shared(_) => {
@@ -798,11 +794,10 @@ fn add_executable_target(
 
 		for translink in &link.public_links_recursive() {
 			let link_outputs = ensure_link_target(translink, generator_opts, state)?;
-			linker_inputs.extend_from_slice(link_outputs);
+			linker_inputs.extend(link_outputs.iter().cloned());
 		}
 	}
-	// Prevent the same lib from being added to the command more than once.
-	let linker_inputs = deduplicate(linker_inputs);
+	let linker_inputs = linker_inputs.into_iter().collect();
 	let rule_name = match &state.rules.link_exe {
 		Some(x) => x.name.clone(),
 		None => {
@@ -1058,12 +1053,6 @@ fn get_nasm_assembler<'a>(toolchain: &'a Toolchain, name: &str) -> Result<&'a dy
 			name
 		)),
 	}
-}
-
-fn deduplicate<T: Clone + Eq + Hash>(mut inputs: Vec<T>) -> Vec<T> {
-	let mut unique_inputs: HashSet<T> = HashSet::new();
-	inputs.retain(|x| unique_inputs.insert(x.clone()));
-	inputs
 }
 
 #[cfg(test)]

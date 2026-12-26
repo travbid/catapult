@@ -1,6 +1,7 @@
 use core::{cmp, hash};
 use std::{borrow::Borrow, collections::HashMap};
 
+#[derive(Clone)]
 pub(crate) struct IndexSet<T>
 where
 	T: cmp::Eq + hash::Hash,
@@ -59,6 +60,17 @@ where
 
 	pub fn iter<'a>(&'a self) -> core::slice::Iter<'a, T> {
 		self.vec.iter()
+	}
+}
+
+impl<T> FromIterator<T> for IndexSet<T>
+where
+	T: cmp::Eq + hash::Hash + Clone,
+{
+	fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+		let mut set = IndexSet::new();
+		set.extend(iter);
+		set
 	}
 }
 
