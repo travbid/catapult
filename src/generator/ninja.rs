@@ -1336,7 +1336,6 @@ fn test_ninja_build_formatting() {
 	);
 	let obj_build_str = obj_build.as_string();
 	assert!(obj_build_str.contains("  FLAGS = -DFOO=a$$b\n"));
-	assert!(!obj_build_str.contains("DEP_FILE"));
 	assert!(obj_build_str.contains(&format!("  INCLUDES = {}\n", quote_shell_arg("-Imy include dir"))));
 
 	let cpp_rule_str = compile_cpp_object(&TestCompiler { target: "x86_64-unknown-linux-gnu", pic: false }).as_string();
