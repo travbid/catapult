@@ -85,14 +85,14 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 	for dep_path in &args.deps {
 		let scan = read_scan_deps_json(dep_path)?;
 		for rule in scan.rules {
-			register_rule_providers(&rule, None, Some(&mut direct_pcm_map), &mut all_pcm_map, &mut module_requires)?;
+			register_rule_providers(&rule, Some(&mut direct_pcm_map), &mut all_pcm_map, &mut module_requires)?;
 		}
 	}
 
 	for dep_path in &args.transitive_deps {
 		let scan = read_scan_deps_json(dep_path)?;
 		for rule in scan.rules {
-			register_rule_providers(&rule, None, None, &mut all_pcm_map, &mut module_requires)?;
+			register_rule_providers(&rule, None, &mut all_pcm_map, &mut module_requires)?;
 		}
 	}
 
@@ -104,14 +104,8 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			if !seen_primary_outputs.insert(rule.primary_output.clone()) {
 				return Err(format!("Duplicate scan primary-output: {}", rule.primary_output));
 			}
+			register_rule_providers(&rule, Some(&mut direct_pcm_map), &mut all_pcm_map, &mut module_requires)?;
 			let direct_requires = named_module_requires(&rule.requires)?;
-			register_rule_providers(
-				&rule,
-				Some(&direct_requires),
-				Some(&mut direct_pcm_map),
-				&mut all_pcm_map,
-				&mut module_requires,
-			)?;
 			input_rules.push(InputRuleInfo { primary_output: rule.primary_output, direct_requires });
 		}
 	}
@@ -292,7 +286,6 @@ fn insert_module_provider(map: &mut IndexMap<String, String>, logical_name: &str
 
 fn register_rule_providers(
 	rule: &ScanRule,
-	precomputed_requires: Option<&[String]>,
 	mut direct_pcm_map: Option<&mut IndexMap<String, String>>,
 	all_pcm_map: &mut IndexMap<String, String>,
 	module_requires: &mut IndexMap<String, Vec<String>>,
@@ -300,14 +293,7 @@ fn register_rule_providers(
 	if rule.provides.is_empty() {
 		return Ok(());
 	}
-	let owned_requires;
-	let reqs = match precomputed_requires {
-		Some(reqs) => reqs,
-		None => {
-			owned_requires = named_module_requires(&rule.requires)?;
-			&owned_requires
-		}
-	};
+	let reqs = named_module_requires(&rule.requires)?;
 	for provide in &rule.provides {
 		if provide.logical_name.is_empty() {
 			return Err(format!("Empty module logical-name provided by: {}", rule.primary_output));
@@ -318,7 +304,7 @@ fn register_rule_providers(
 			insert_module_provider(direct, &provide.logical_name, &rule.primary_output)?;
 		}
 		insert_module_provider(all_pcm_map, &provide.logical_name, &rule.primary_output)?;
-		module_requires.insert(provide.logical_name.clone(), reqs.to_vec());
+		module_requires.insert(provide.logical_name.clone(), reqs.clone());
 	}
 	Ok(())
 }
