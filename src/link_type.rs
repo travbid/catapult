@@ -142,15 +142,6 @@ impl LinkTarget for LinkPtr {
 		}
 	}
 
-	fn public_link_flags_recursive(&self) -> Vec<String> {
-		match self {
-			Self::Static(x) => x.public_link_flags_recursive(),
-			Self::Object(x) => x.public_link_flags_recursive(),
-			Self::Interface(x) => x.public_link_flags_recursive(),
-			Self::Shared(x) => x.public_link_flags_recursive(),
-		}
-	}
-
 	fn public_links(&self) -> Vec<LinkPtr> {
 		match self {
 			Self::Static(x) => x.public_links(),
@@ -160,12 +151,12 @@ impl LinkTarget for LinkPtr {
 		}
 	}
 
-	fn public_links_recursive(&self) -> Vec<LinkPtr> {
+	fn propagated_links(&self) -> (&[LinkPtr], &[LinkPtr]) {
 		match self {
-			Self::Static(x) => x.public_links_recursive(),
-			Self::Object(x) => x.public_links_recursive(),
-			Self::Interface(x) => x.public_links_recursive(),
-			Self::Shared(x) => x.public_links_recursive(),
+			Self::Static(x) => x.propagated_links(),
+			Self::Object(x) => x.propagated_links(),
+			Self::Interface(x) => x.propagated_links(),
+			Self::Shared(x) => x.propagated_links(),
 		}
 	}
 }

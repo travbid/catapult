@@ -2011,9 +2011,9 @@ mod tests {
 			quote_shell_arg(&format!("-Wl,-rpath,{}", PathBuf::from("build dir").join("sub_proj").display()));
 
 		let exe_build = state.build_lines.iter().find(|b| b.rule_name == "link_exe").unwrap();
-		assert_eq!(file_names(exe_build), ["obj.cpp.o", "direct_dyn.so", "obj_priv.a", "sub_dyn.so", "iface_dep.a"]);
+		assert_eq!(file_names(exe_build), ["obj.cpp.o", "sub_dyn.so", "iface_dep.a", "obj_priv.a", "direct_dyn.so"]);
 		let exe_flags = exe_build.keyval_set["LINK_FLAGS"].clone();
-		assert_eq!(exe_flags, [main_rpath, sub_rpath.clone()]);
+		assert_eq!(exe_flags, [sub_rpath.clone(), main_rpath]);
 
 		let shared_build = state
 			.build_lines
