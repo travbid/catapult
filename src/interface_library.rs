@@ -38,10 +38,10 @@ impl Target for InterfaceLibrary {
 		self.public_defines_recursive()
 	}
 	fn internal_link_flags(&self) -> Vec<String> {
-		self.public_link_flags_recursive()
+		self.propagated_link_flags_recursive()
 	}
 	fn internal_links(&self) -> Vec<LinkPtr> {
-		self.public_links_recursive()
+		self.propagated_links_recursive()
 	}
 }
 
@@ -76,16 +76,8 @@ impl LinkTarget for InterfaceLibrary {
 	fn public_links(&self) -> Vec<LinkPtr> {
 		self.links.clone()
 	}
-	fn public_links_recursive(&self) -> Vec<LinkPtr> {
-		let mut links = Vec::new();
-		// Bread-first addition
-		for link in &self.links {
-			links.push(link.clone());
-		}
-		for link in &self.links {
-			links.extend(link.public_links_recursive());
-		}
-		links
+	fn propagated_links(&self) -> (&[LinkPtr], &[LinkPtr]) {
+		(&self.links, &[])
 	}
 }
 

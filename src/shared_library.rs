@@ -9,7 +9,7 @@ use crate::{
 	link_type::LinkPtr,
 	misc::{SourcePath, Sources},
 	project::Project, //
-	target::{LinkTarget, Target, collect_link_flags},
+	target::{LinkTarget, Target, collect_link_flags, collect_links_topological},
 };
 
 #[derive(Debug)]
@@ -78,21 +78,7 @@ impl Target for SharedLibrary {
 		collect_link_flags(self.internal_links(), &self.link_flags_public)
 	}
 	fn internal_links(&self) -> Vec<LinkPtr> {
-		let mut links = Vec::new();
-		// Breadth-first addition
-		for link in &self.link_private {
-			links.push(link.clone());
-		}
-		for link in &self.link_public {
-			links.push(link.clone());
-		}
-		for link in &self.link_private {
-			links.extend(link.public_links_recursive());
-		}
-		for link in &self.link_public {
-			links.extend(link.public_links_recursive());
-		}
-		links
+		collect_links_topological(self.link_public.iter().chain(self.link_private.iter()))
 	}
 }
 
@@ -127,17 +113,9 @@ impl LinkTarget for SharedLibrary {
 	fn public_links(&self) -> Vec<LinkPtr> {
 		self.link_public.clone()
 	}
-	fn public_links_recursive(&self) -> Vec<LinkPtr> {
-		let mut links = Vec::new();
+	fn propagated_links(&self) -> (&[LinkPtr], &[LinkPtr]) {
 		// The shared library links its private dependencies itself, so they do not propagate to consumers.
-		// Breadth-first addition
-		for link in &self.link_public {
-			links.push(link.clone());
-		}
-		for link in &self.link_public {
-			links.extend(link.public_links_recursive());
-		}
-		links
+		(&self.link_public, &[])
 	}
 }
 
@@ -161,11 +139,17 @@ mod tests {
 		}))
 	}
 
-	fn shared_lib(name: &str, link_private: Vec<LinkPtr>, link_public: Vec<LinkPtr>) -> Arc<SharedLibrary> {
+	fn shared_lib(
+		name: &str,
+		link_private: Vec<LinkPtr>,
+		link_public: Vec<LinkPtr>,
+		link_flags_public: &[&str],
+	) -> Arc<SharedLibrary> {
 		Arc::new(SharedLibrary {
 			name: name.to_owned(),
 			link_private,
 			link_public,
+			link_flags_public: link_flags_public.iter().map(|s| (*s).to_owned()).collect(),
 			..Default::default()
 		})
 	}
@@ -180,42 +164,51 @@ mod tests {
 			"priv_shared",
 			vec![static_lib("nested_hidden", vec![], &["-lhidden"])],
 			vec![static_lib("nested_exposed", vec![], &["-lexposed"])],
+			&[],
 		));
-		let main_shared = shared_lib("main_shared", vec![priv_static, priv_shared], vec![pub_static]);
+		let main_shared = shared_lib("main_shared", vec![priv_static, priv_shared], vec![pub_static], &["-lmain"]);
 
 		let internal = main_shared.internal_links();
-		let internal_names: Vec<_> = internal.iter().map(Target::name).collect();
+		let mut internal_names: Vec<_> = internal.iter().map(Target::name).collect();
+		internal_names.sort_unstable();
 		assert_eq!(
 			internal_names,
 			[
-				"priv_static",
-				"priv_shared",
-				"pub_static",
-				"shared_leaf",
 				"nested_exposed",
+				"priv_shared",
+				"priv_static",
+				"pub_static",
 				"shared_leaf"
 			]
 		);
 
-		let public = main_shared.public_links_recursive();
-		let public_names: Vec<_> = public.iter().map(Target::name).collect();
-		assert_eq!(public_names, ["pub_static", "shared_leaf"]);
+		let propagated = main_shared.propagated_links_recursive();
+		let propagated_names: Vec<_> = propagated.iter().map(Target::name).collect();
+		assert_eq!(propagated_names, ["pub_static", "shared_leaf"]);
 
 		assert_eq!(
 			main_shared.internal_link_flags(),
 			[
+				"-lmain",
+				"-lpub",
 				"-lpriv",
+				"-framework",
+				"CoreFoundation",
+				"-framework",
+				"Security",
+				"-lexposed",
+			]
+		);
+		assert_eq!(
+			main_shared.propagated_link_flags_recursive(),
+			[
+				"-lmain",
 				"-lpub",
 				"-framework",
 				"CoreFoundation",
 				"-framework",
 				"Security",
-				"-lexposed"
 			]
-		);
-		assert_eq!(
-			main_shared.public_link_flags_recursive(),
-			["-lpub", "-framework", "CoreFoundation", "-framework", "Security"]
 		);
 	}
 }

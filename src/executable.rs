@@ -10,7 +10,7 @@ use crate::{
 	link_type::LinkPtr,
 	misc::{SourcePath, Sources},
 	project::Project,
-	target::{LinkTarget, Target, collect_link_flags},
+	target::{LinkTarget, Target, collect_link_flags, collect_links_topological},
 };
 
 #[derive(Debug)]
@@ -110,14 +110,7 @@ impl Target for Executable {
 		collect_link_flags(self.internal_links(), &self.link_flags)
 	}
 	fn internal_links(&self) -> Vec<LinkPtr> {
-		let mut links = Vec::new();
-		for link in &self.links {
-			links.push(link.clone());
-		}
-		for link in &self.links {
-			links.extend(link.public_links_recursive());
-		}
-		links
+		collect_links_topological(self.links.iter())
 	}
 }
 
