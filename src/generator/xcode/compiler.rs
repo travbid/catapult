@@ -25,7 +25,7 @@ impl crate::toolchain::compiler::Compiler for Xcode {
 		unimplemented!()
 	}
 
-	fn depfile_flags(&self, _out_file: &str, _dep_file: &str) -> Vec<String> {
+	fn depfile_flags(&self, _dep_file: &str) -> Vec<String> {
 		unimplemented!()
 	}
 
