@@ -333,11 +333,9 @@ fn quote_rule_arg(arg: &str) -> String {
 fn scan_cpp_deps(compiler: &dyn Compiler, cap: &CppModulesCapability, scan_deps: &[String]) -> NinjaRule {
 	let command = match &cap.scan_deps {
 		ScanDeps::External { driver_args, output_flag } => {
-			let mut cmd = Vec::new();
-			cmd.extend(scan_deps.iter().map(|arg| quote_rule_arg(arg)));
+			let mut cmd: Vec<String> = scan_deps.iter().map(|arg| quote_rule_arg(arg)).collect();
 			cmd.extend(driver_args.iter().cloned());
-			cmd.push(output_flag.clone());
-			cmd.push("$out".to_owned());
+			cmd.extend([output_flag.clone(), "$out".to_owned()]);
 			cmd.push("--".to_owned());
 			cmd.extend(compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)));
 			cmd.extend(["$DEFINES".to_owned(), "$INCLUDES".to_owned(), "$FLAGS".to_owned()]);
@@ -399,7 +397,7 @@ fn precompile_cpp_mod(
 		"$MODULE_MAP".to_owned(),
 	]);
 	command.extend(compiler.depfile_flags("$out.d"));
-	command.extend(vec![compiler.out_flag(), "$out".to_owned(), precompile_flag]);
+	command.extend([compiler.out_flag(), "$out".to_owned(), precompile_flag]);
 	command.extend(interface_lang_flags);
 	command.push("$in".to_owned());
 	NinjaRule {
@@ -748,8 +746,6 @@ fn add_static_lib_target(
 	defines.extend_from_slice(&generator_vars.defines);
 
 	let source_data = SourceData { includes, defines };
-	let out_name =
-		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.static_lib_ext)?;
 	let module_deps =
 		collect_target_module_deps(lib.link_private.iter().chain(lib.link_public.iter()), generator_opts, state)?;
 
@@ -763,6 +759,8 @@ fn add_static_lib_target(
 		&mut state.rules,
 	)?;
 
+	let out_name =
+		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.static_lib_ext)?;
 	let output_targets = vec![out_name.clone()];
 	let rule_name = match &state.rules.link_static_lib {
 		Some(x) => x.name.clone(),
@@ -899,15 +897,6 @@ fn add_shared_lib_target(
 	defines.extend_from_slice(&generator_vars.defines);
 
 	let source_data = SourceData { includes, defines };
-	let runtime_artifact_path =
-		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.shared_lib_ext)?; // foo.dll
-	let link_artifact_path =
-		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.shared_link_ext)?; // foo.lib
-	let implicit_outputs = if link_artifact_path != runtime_artifact_path {
-		vec![link_artifact_path.clone()]
-	} else {
-		Vec::new()
-	};
 	let module_deps =
 		collect_target_module_deps(lib.link_private.iter().chain(lib.link_public.iter()), generator_opts, state)?;
 
@@ -950,6 +939,15 @@ fn add_shared_lib_target(
 	if let Some(soname_flag) = target_platform.shared_runtime_identity_flags(lib.output_name()) {
 		link_flags.push(soname_flag);
 	}
+	let runtime_artifact_path =
+		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.shared_lib_ext)?; // foo.dll
+	let link_artifact_path =
+		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.shared_link_ext)?; // foo.lib
+	let implicit_outputs = if link_artifact_path != runtime_artifact_path {
+		vec![link_artifact_path.clone()]
+	} else {
+		Vec::new()
+	};
 	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
@@ -1009,7 +1007,6 @@ fn add_executable_target(
 	defines.extend_from_slice(&generator_vars.defines);
 
 	let source_data = SourceData { includes, defines };
-	let out_name = output_path(build_dir, &exe.project().info.name, exe.output_name(), &target_platform.exe_ext)?;
 	let module_deps = collect_target_module_deps(exe.links.iter(), generator_opts, state)?;
 
 	let compiled = compile_target_sources(
@@ -1082,6 +1079,7 @@ fn add_executable_target(
 	}
 	let mut link_flags = link_exe_flags.clone();
 	link_flags.extend(exe.internal_link_flags());
+	let out_name = output_path(build_dir, &exe.project().info.name, exe.output_name(), &target_platform.exe_ext)?;
 	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
 		inputs: linker_inputs,
