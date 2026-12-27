@@ -53,6 +53,11 @@ struct InputRuleInfo {
 	direct_requires: Vec<String>,
 }
 
+struct ResolvedRule<'a> {
+	primary_output: &'a str,
+	resolved: Vec<(&'a str, &'a str)>,
+}
+
 fn escape_rsp_arg(arg: &str) -> String {
 	// Replacing backslashes with forward slashes on Windows works with both Windows and GNU response-file tokenizers.
 	// On non-Windows hosts, Clang parses response files with GNU-style backslash escapes.
@@ -119,8 +124,8 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 		}
 	}
 
-	let mut dd_content = String::from("ninja_dyndep_version = 1\n\n");
-	let mut pending_files = Vec::<(PathBuf, String)>::new();
+	// Resolve and validate all rules before writing any files to disk.
+	let mut resolved_rules = Vec::<ResolvedRule<'_>>::with_capacity(input_rules.len());
 	let mut missing_errors = Vec::<String>::new();
 
 	for rule in &input_rules {
@@ -147,17 +152,17 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 		}
 
 		// Expand transitive module requirements because Clang needs BMI mappings for indirect imports.
-		let mut visited = HashSet::<String>::new();
-		let mut queue = VecDeque::<String>::new();
-		let mut resolved = Vec::<(String, String)>::new();
+		let mut visited = HashSet::<&str>::new();
+		let mut queue = VecDeque::<&str>::new();
+		let mut resolved = Vec::<(&str, &str)>::new();
 		for req in &rule.direct_requires {
-			if visited.insert(req.clone()) {
-				queue.push_back(req.clone());
+			if visited.insert(req.as_str()) {
+				queue.push_back(req.as_str());
 			}
 		}
 		while let Some(logical_name) = queue.pop_front() {
-			let path = match all_pcm_map.get(&logical_name) {
-				Some(path) => path.clone(),
+			let path = match all_pcm_map.get(logical_name) {
+				Some(path) => path.as_str(),
 				None => {
 					rule_missing = true;
 					missing_errors.push(format!(
@@ -170,11 +175,11 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			if path == rule.primary_output {
 				return Err(format!("Cyclic module dependency: {}", logical_name));
 			}
-			resolved.push((logical_name.clone(), path));
-			if let Some(trans_reqs) = module_requires.get(&logical_name) {
+			resolved.push((logical_name, path));
+			if let Some(trans_reqs) = module_requires.get(logical_name) {
 				for trans in trans_reqs {
-					if visited.insert(trans.clone()) {
-						queue.push_back(trans.clone());
+					if visited.insert(trans.as_str()) {
+						queue.push_back(trans.as_str());
 					}
 				}
 			}
@@ -183,81 +188,87 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			continue;
 		}
 
-		dd_content.push_str("build ");
-		dd_content.push_str(&NinjaPath::new(&rule.primary_output)?.escape());
-		dd_content.push_str(": dyndep");
-		if !resolved.is_empty() {
-			dd_content.push_str(" |");
-			for (_, require_path) in &resolved {
-				dd_content.push(' ');
-				dd_content.push_str(&NinjaPath::new(require_path)?.escape());
-			}
-		}
-		dd_content.push_str("\n\n");
-
-		if let Some((prefix, middle, suffix)) = module_file_flag_parts {
-			let mut mm_content = String::new();
-			for (logical_name, require_path) in &resolved {
-				let formatted = format!("{}{}{}{}{}", prefix, logical_name, middle, require_path, suffix);
-				mm_content.push_str(&escape_rsp_arg(&formatted));
-				mm_content.push('\n');
-			}
-			let mm_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
-			pending_files.push((mm_path, mm_content));
-		}
+		resolved_rules.push(ResolvedRule { primary_output: rule.primary_output.as_str(), resolved });
 	}
 
 	if !missing_errors.is_empty() {
 		return Err(missing_errors.join("\n"));
 	}
 
-	pending_files.push((args.dd_out.clone(), dd_content));
-
-	let mut written_tmps = Vec::<(PathBuf, PathBuf)>::with_capacity(pending_files.len());
-	for (final_path, content) in &pending_files {
-		// Skip writing identical outputs so Ninja restat can prune downstream rebuilds.
-		match fs::read_to_string(final_path) {
-			Ok(existing) if existing == *content => continue,
-			Ok(_) => {}
-			Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-			Err(e) => {
-				// Ignore cleanup failures so the original read error is returned.
-				for (old_tmp, _) in &written_tmps {
-					let _ = fs::remove_file(old_tmp);
-				}
-				return Err(format!("Could not read existing file: {} ({})", final_path.display(), e));
+	// Build and validate the dyndep file first so invalid Ninja paths fail before any file is written.
+	let mut dd_content = String::from("ninja_dyndep_version = 1\n\n");
+	for rule in &resolved_rules {
+		dd_content.push_str("build ");
+		dd_content.push_str(&NinjaPath::new(rule.primary_output)?.escape());
+		dd_content.push_str(": dyndep");
+		if !rule.resolved.is_empty() {
+			dd_content.push_str(" |");
+			for (_, require_path) in &rule.resolved {
+				dd_content.push(' ');
+				dd_content.push_str(&NinjaPath::new(require_path)?.escape());
 			}
 		}
-		let tmp_path = final_path.with_added_extension("tmp");
-		let write_result = (|| -> Result<(), String> {
-			let mut file = fs::File::create(&tmp_path)
-				.map_err(|e| format!("Could not create file: {} ({})", tmp_path.display(), e))?;
-			file.write_all(content.as_bytes())
-				.map_err(|e| format!("Could not write file: {} ({})", tmp_path.display(), e))?;
-			Ok(())
-		})();
-		if let Err(err) = write_result {
-			// Ignore cleanup failures so the original write error is returned.
-			let _ = fs::remove_file(&tmp_path);
-			for (old_tmp, _) in &written_tmps {
-				let _ = fs::remove_file(old_tmp);
-			}
-			return Err(err);
-		}
-		written_tmps.push((tmp_path, final_path.clone()));
+		dd_content.push_str("\n\n");
 	}
 
-	for (idx, (tmp_path, final_path)) in written_tmps.iter().enumerate() {
-		if let Err(e) = fs::rename(tmp_path, final_path) {
-			// Ignore cleanup failures so the original rename error is returned.
-			for (rem_tmp, _) in &written_tmps[idx..] {
-				let _ = fs::remove_file(rem_tmp);
+	let mut staged_files = StagedFiles(VecDeque::new());
+	if let Some((prefix, middle, suffix)) = module_file_flag_parts {
+		for rule in &resolved_rules {
+			let mut mm_content = String::new();
+			for (logical_name, require_path) in &rule.resolved {
+				let formatted = format!("{}{}{}{}{}", prefix, logical_name, middle, require_path, suffix);
+				mm_content.push_str(&escape_rsp_arg(&formatted));
+				mm_content.push('\n');
 			}
-			return Err(format!("Could not rename file: {} ({})", final_path.display(), e));
+			let mm_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
+			staged_files.stage_if_changed(&mm_path, &mm_content)?;
 		}
+	}
+	staged_files.stage_if_changed(&args.dd_out, &dd_content)?;
+
+	while let Some((tmp_path, final_path)) = staged_files.0.front() {
+		fs::rename(tmp_path, final_path)
+			.map_err(|e| format!("Could not rename file: {} ({})", final_path.display(), e))?;
+		staged_files.0.pop_front();
 	}
 
 	Ok(())
+}
+
+struct StagedFiles(VecDeque<(PathBuf, PathBuf)>);
+
+impl StagedFiles {
+	fn stage_if_changed(&mut self, final_path: &Path, content: &str) -> Result<(), String> {
+		// Skip writing identical outputs so Ninja restat can prune downstream rebuilds.
+		match fs::read_to_string(final_path) {
+			Ok(existing) => {
+				if existing == content {
+					return Ok(());
+				}
+			}
+			Err(e) => {
+				if e.kind() != io::ErrorKind::NotFound {
+					return Err(format!("Could not read existing file: {} ({})", final_path.display(), e));
+				}
+			}
+		}
+		let tmp_path = final_path.with_added_extension("tmp");
+		let mut file = fs::File::create(&tmp_path)
+			.map_err(|e| format!("Could not create file: {} ({})", tmp_path.display(), e))?;
+		self.0.push_back((tmp_path.clone(), final_path.to_path_buf()));
+		file.write_all(content.as_bytes())
+			.map_err(|e| format!("Could not write file: {} ({})", tmp_path.display(), e))?;
+		Ok(())
+	}
+}
+
+impl Drop for StagedFiles {
+	fn drop(&mut self) {
+		// Ignore cleanup failures so any original error is preserved.
+		for (tmp_path, _) in &self.0 {
+			let _ = fs::remove_file(tmp_path);
+		}
+	}
 }
 
 fn read_scan_deps_json(json_path: &Path) -> Result<ScanDepsJson, String> {
