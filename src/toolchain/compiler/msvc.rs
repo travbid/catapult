@@ -1,4 +1,4 @@
-use super::Compiler;
+use super::{Compiler, CppModulesCapability};
 
 // This struct exists only so that recipe files that read e.g.
 // `GLOBAL.toolchain.c_compiler` when used with the MSVC generator will get
@@ -46,6 +46,10 @@ impl Compiler for Msvc {
 	}
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
+		None
+	}
+
+	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		None
 	}
 }

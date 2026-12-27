@@ -1,5 +1,5 @@
 mod msvc;
-mod ninja;
+pub(crate) mod ninja;
 mod xcode;
 
 use std::{
