@@ -309,7 +309,7 @@ fn compile_c_object(compiler: &dyn Compiler) -> NinjaRule {
 	let mut command: Vec<String> = compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec!["$DEFINES".to_string(), "$INCLUDES".to_string(), "$FLAGS".to_string()]);
 	// command.extend(compiler.compiler_flags(msvc_runtime));
-	command.extend(compiler.depfile_flags("$out", "$out.d"));
+	command.extend(compiler.depfile_flags("$out.d"));
 	command.extend(vec![compiler.out_flag(), "$out".to_owned()]);
 	command.extend(vec!["-c".to_string(), "$in".to_string()]);
 	NinjaRule {
@@ -324,7 +324,7 @@ fn compile_c_object(compiler: &dyn Compiler) -> NinjaRule {
 fn compile_cpp_object(compiler: &dyn Compiler) -> NinjaRule {
 	let mut command: Vec<String> = compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec!["$DEFINES".to_string(), "$INCLUDES".to_string(), "$FLAGS".to_string()]);
-	command.extend(compiler.depfile_flags("$out", "$out.d"));
+	command.extend(compiler.depfile_flags("$out.d"));
 	command.extend(vec![compiler.out_flag(), "$out".to_owned()]);
 	command.extend(vec!["-c".to_string(), "$in".to_string()]);
 	NinjaRule {
@@ -339,7 +339,7 @@ fn compile_cpp_object(compiler: &dyn Compiler) -> NinjaRule {
 fn assemble_nasm_object(assembler: &dyn Assembler) -> NinjaRule {
 	let mut command: Vec<String> = assembler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	command.extend(vec!["$DEFINES".to_string(), "$INCLUDES".to_string(), "$FLAGS".to_string()]);
-	command.extend(assembler.depfile_flags("$out", "$out.d"));
+	command.extend(assembler.depfile_flags("$out.d"));
 	command.extend(vec![assembler.out_flag(), "$out".to_owned()]);
 	command.extend(vec!["$in".to_string()]);
 	NinjaRule {
@@ -1078,14 +1078,8 @@ impl Compiler for TestCompiler {
 	fn out_flag(&self) -> String {
 		"-o".to_owned()
 	}
-	fn depfile_flags(&self, out_file: &str, dep_file: &str) -> Vec<String> {
-		vec![
-			"-MD".to_owned(),
-			"-MT".to_owned(),
-			out_file.to_owned(),
-			"-MF".to_owned(),
-			dep_file.to_owned(),
-		]
+	fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
+		vec!["-MD".to_owned(), "-MF".to_owned(), dep_file.to_owned()]
 	}
 	fn c_std_flag(&self, std: &str) -> Result<String, String> {
 		match std {
@@ -1143,13 +1137,8 @@ fn test_position_independent_code() {
 		fn out_flag(&self) -> String {
 			"-o".to_owned()
 		}
-		fn depfile_flags(&self, out_file: &str, dep_file: &str) -> Vec<String> {
-			vec![
-				"-MD".to_owned(),
-				dep_file.to_owned(),
-				"-MT".to_owned(),
-				out_file.to_owned(),
-			]
+		fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
+			vec!["-MD".to_owned(), dep_file.to_owned()]
 		}
 	}
 
