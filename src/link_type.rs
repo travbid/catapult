@@ -133,6 +133,15 @@ impl LinkTarget for LinkPtr {
 		}
 	}
 
+	fn public_link_flags(&self) -> &[String] {
+		match self {
+			Self::Static(x) => x.public_link_flags(),
+			Self::Object(x) => x.public_link_flags(),
+			Self::Interface(x) => x.public_link_flags(),
+			Self::Shared(x) => x.public_link_flags(),
+		}
+	}
+
 	fn public_link_flags_recursive(&self) -> Vec<String> {
 		match self {
 			Self::Static(x) => x.public_link_flags_recursive(),

@@ -70,17 +70,8 @@ impl LinkTarget for InterfaceLibrary {
 		}
 		defines.into_iter().collect()
 	}
-	fn public_link_flags_recursive(&self) -> Vec<String> {
-		let mut flags = crate::misc::index_set::IndexSet::new();
-		for link in &self.links {
-			for flag in link.public_link_flags_recursive() {
-				flags.insert(flag);
-			}
-		}
-		for flag in &self.link_flags {
-			flags.insert(flag.clone());
-		}
-		flags.into_iter().collect()
+	fn public_link_flags(&self) -> &[String] {
+		&self.link_flags
 	}
 	fn public_links(&self) -> Vec<LinkPtr> {
 		self.links.clone()
