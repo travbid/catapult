@@ -1238,6 +1238,9 @@ fn compile_target_sources(
 				output_subfolder_path(build_dir, &target.project().info.name, target.name(), target.name(), ".dd")?;
 			let mut cpp_scans = Vec::<NinjaPath>::new();
 			let mut modmap_files = Vec::<NinjaPath>::new();
+			// Compile steps depend on the collate step's output dyndep file. Emit compile steps
+			// after the collate step to help keep build.ninja loosely in execution order.
+			let mut compile_builds = Vec::<NinjaBuild>::new();
 
 			for src in &sources.cppm {
 				let src_input = input_path(&src.full, &target.project().info.path)?;
@@ -1286,8 +1289,8 @@ fn compile_target_sources(
 					]),
 					..Default::default()
 				};
-				build_lines.push(precompile);
-				build_lines.push(bmi_obj);
+				compile_builds.push(precompile);
+				compile_builds.push(bmi_obj);
 			}
 			for src in &sources.cpp {
 				let src_input = input_path(&src.full, &target.project().info.path)?;
@@ -1308,7 +1311,7 @@ fn compile_target_sources(
 				let modmap_file = obj_out.with_suffix(".modmap")?;
 				modmap_files.push(modmap_file.clone());
 				linker_inputs.push(obj_out.clone());
-				build_lines.push(NinjaBuild {
+				compile_builds.push(NinjaBuild {
 					inputs: vec![src_input],
 					implicit_inputs: vec![modmap_file.clone()],
 					order_only_inputs: vec![dyndep_file.clone()],
@@ -1383,6 +1386,7 @@ fn compile_target_sources(
 				]),
 				..Default::default()
 			});
+			build_lines.extend(compile_builds);
 		} else {
 			for src in &sources.cpp {
 				let input = input_path(&src.full, &target.project().info.path)?;
