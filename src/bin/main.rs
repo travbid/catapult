@@ -125,8 +125,8 @@ fn build_cli() -> Command {
 		.subcommand(
 			Command::new("collate")
 				.hide(true)
-				.arg(Arg::new("dd-out").long("dd-out").required(true))
-				.arg(Arg::new("dep").long("dep").num_args(0..))
+				.arg(Arg::new("dyndep-file").long("dd-out").required(true))
+				.arg(Arg::new("dependency").long("dep").num_args(0..))
 				.arg(Arg::new("transitive-dep").long("transitive-dep").num_args(0..))
 				.arg(
 					Arg::new("module-file-flag")
