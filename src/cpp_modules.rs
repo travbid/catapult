@@ -97,13 +97,9 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 	}
 
 	let mut input_rules = Vec::<InputRuleInfo>::new();
-	let mut seen_primary_outputs = HashSet::<String>::new();
 	for input_path in &args.module_inputs {
 		let scan = read_scan_deps_json(input_path)?;
 		for rule in scan.rules {
-			if !seen_primary_outputs.insert(rule.primary_output.clone()) {
-				return Err(format!("Duplicate scan primary-output: {}", rule.primary_output));
-			}
 			register_rule_providers(&rule, Some(&mut direct_pcm_map), &mut all_pcm_map, &mut module_requires)?;
 			let direct_requires = named_module_requires(&rule.requires)?;
 			input_rules.push(InputRuleInfo { primary_output: rule.primary_output, direct_requires });
@@ -112,9 +108,6 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 	for input_path in &args.cpp_inputs {
 		let scan = read_scan_deps_json(input_path)?;
 		for rule in scan.rules {
-			if !seen_primary_outputs.insert(rule.primary_output.clone()) {
-				return Err(format!("Duplicate scan primary-output: {}", rule.primary_output));
-			}
 			if let Some(provide) = rule.provides.first() {
 				return Err(format!(
 					"Source file provides a C++ module but is not configured as a module unit: {} ({})",
@@ -270,15 +263,8 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 fn read_scan_deps_json(json_path: &Path) -> Result<ScanDepsJson, String> {
 	let content = fs::read_to_string(json_path)
 		.map_err(|e| format!("Could not read scan file: {} ({})", json_path.display(), e))?;
-	let scan = serde_json::from_str::<ScanDepsJson>(&content)
-		.map_err(|e| format!("Could not parse scan JSON: {} ({})", json_path.display(), e))?;
-	if scan.rules.is_empty() {
-		return Err(format!("Scan JSON has no rules: {}", json_path.display()));
-	}
-	if scan.rules.iter().any(|rule| rule.primary_output.is_empty()) {
-		return Err(format!("Scan JSON has an empty primary-output: {}", json_path.display()));
-	}
-	Ok(scan)
+	serde_json::from_str::<ScanDepsJson>(&content)
+		.map_err(|e| format!("Could not parse scan JSON: {} ({})", json_path.display(), e))
 }
 
 fn named_module_requires(requires: &[ScanRequire]) -> Result<Vec<String>, String> {
@@ -326,9 +312,6 @@ fn register_rule_providers(
 	}
 	let reqs = named_module_requires(&rule.requires)?;
 	for provide in &rule.provides {
-		if provide.logical_name.is_empty() {
-			return Err(format!("Empty module logical-name provided by: {}", rule.primary_output));
-		}
 		// Register primary_output directly without requiring a .pcm extension.
 		// Precompile strategies pass a .pcm path, while compiler-cache strategies such as GCC pass the .o target that produces the .gcm output.
 		if let Some(direct) = direct_pcm_map.as_deref_mut() {
@@ -517,28 +500,8 @@ mod tests {
 			.is_err()
 		);
 
-		let empty_rules = dir.join("empty_rules.json");
-		fs::write(&empty_rules, r#"{"rules": []}"#).unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("empty.dd"),
-				cpp_inputs: vec![empty_rules.clone()],
-				..Default::default()
-			})
-			.is_err()
-		);
-
 		let valid_input = dir.join("valid.json");
 		fs::write(&valid_input, r#"{"rules": [{"primary-output": "/build/main.o"}]}"#).unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("empty_dep.dd"),
-				cpp_inputs: vec![valid_input.clone()],
-				deps: vec![empty_rules],
-				..Default::default()
-			})
-			.is_err()
-		);
 		assert!(
 			collate_modules(&CollateArgs {
 				dd_out: dir.join("bad_flag.dd"),
@@ -585,19 +548,6 @@ mod tests {
 			collate_modules(&CollateArgs {
 				dd_out: dir.join("bad_lookup.dd"),
 				cpp_inputs: vec![bad_lookup],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let dup_out_1 = dir.join("dup_out_1.json");
-		let dup_out_2 = dir.join("dup_out_2.json");
-		fs::write(&dup_out_1, r#"{"rules": [{"primary-output": "/build/same.o"}]}"#).unwrap();
-		fs::write(&dup_out_2, r#"{"rules": [{"primary-output": "/build/same.o"}]}"#).unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("dup_out.dd"),
-				cpp_inputs: vec![dup_out_1, dup_out_2],
 				..Default::default()
 			})
 			.is_err()

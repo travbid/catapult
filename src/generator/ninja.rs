@@ -45,6 +45,9 @@ pub(crate) struct NinjaPath(String);
 
 impl NinjaPath {
 	pub(crate) fn new(path: &str) -> Result<Self, String> {
+		if path.is_empty() {
+			return Err("Ninja paths cannot be empty".to_owned());
+		}
 		if path.contains(['\n', '\r', '|']) {
 			return Err(format!("Ninja paths cannot contain newline or '|' characters: {path:?}"));
 		}
