@@ -339,6 +339,8 @@ fn scan_cpp_deps(compiler: &dyn Compiler, cap: &CppModulesCapability, scan_deps:
 			cmd.push("--".to_owned());
 			cmd.extend(compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)));
 			cmd.extend(["$DEFINES".to_owned(), "$INCLUDES".to_owned(), "$FLAGS".to_owned()]);
+			// The scanner writes $OBJ_OUT as the depfile target instead of $out because this rule omits -MT.
+			// Ninja's `deps = gcc` parser ignores the depfile target name when a depfile has a single rule.
 			cmd.extend(compiler.depfile_flags("$out.d"));
 			cmd.extend([
 				"$LANG_FLAG".to_owned(),

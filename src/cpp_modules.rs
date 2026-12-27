@@ -101,6 +101,8 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 		}
 	}
 
+	// Catapult trusts the scanner to emit a rule for each input file.
+	// If `rules` is empty, Ninja rejects the missing entry when it loads the dyndep file.
 	let mut input_rules = Vec::<InputRuleInfo>::new();
 	for input_path in &args.module_inputs {
 		let scan = read_scan_deps_json(input_path)?;
