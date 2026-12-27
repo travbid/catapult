@@ -13,6 +13,7 @@ use crate::{
 };
 
 #[derive(Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct StaticLibrary {
 	pub parent_project: Weak<Project>,
 	pub name: String,
@@ -164,7 +165,6 @@ mod tests {
 		Arc::new(StaticLibrary {
 			parent_project: weak_parent.clone(),
 			name: name.to_owned(),
-			sources: Sources::default(),
 			link_private: priv_links.iter().map(|x| LinkPtr::Static((*x).clone())).collect(),
 			link_public: pub_links.iter().map(|x| LinkPtr::Static((*x).clone())).collect(),
 			include_dirs_private: vec![SourcePath {
@@ -174,9 +174,7 @@ mod tests {
 			include_dirs_public: vec![SourcePath { full: PathBuf::from(inc), name: inc.to_owned() }],
 			defines_private: vec!["PRIVATE_DEF".to_owned()],
 			defines_public: vec![def.to_owned()],
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		})
 	}
 
@@ -212,7 +210,6 @@ mod tests {
 			let main_lib = Arc::new(StaticLibrary {
 				parent_project: weak_parent.clone(),
 				name: "main_lib".to_owned(),
-				sources: Sources::default(),
 				link_private: vec![LinkPtr::Static(mid_priv.clone())],
 				link_public: vec![LinkPtr::Static(mid_pub.clone())],
 				include_dirs_private: vec![SourcePath {
@@ -225,14 +222,10 @@ mod tests {
 				}],
 				defines_private: vec!["MAIN_PRIV_DEF".to_owned()],
 				defines_public: vec!["MAIN_PUB_DEF".to_owned()],
-				link_flags_public: Vec::new(),
-				generator_vars: None,
-				output_name: None,
+				..Default::default()
 			});
 			Project {
 				info: Arc::new(crate::project::ProjectInfo { name: "test".to_owned(), path: PathBuf::from(".") }),
-				dependencies: Vec::new(),
-				executables: Vec::new(),
 				link_targets: vec![
 					LinkPtr::Static(leaf_shared.clone()),
 					LinkPtr::Static(leaf_pub_pub.clone()),
@@ -243,6 +236,7 @@ mod tests {
 					LinkPtr::Static(mid_priv.clone()),
 					LinkPtr::Static(main_lib.clone()),
 				],
+				..Default::default()
 			}
 		});
 

@@ -14,6 +14,7 @@ use crate::{
 };
 
 #[derive(Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct Executable {
 	pub parent_project: Weak<Project>,
 

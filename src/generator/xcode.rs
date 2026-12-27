@@ -2387,15 +2387,7 @@ fn test_pbxproj_generation() {
 				cpp: vec![SourcePath { full: PathBuf::from("add.cpp"), name: "add.cpp".to_owned() }],
 				..Default::default()
 			},
-			link_public: Vec::new(),
-			link_private: Vec::new(),
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		});
 		let subtracter = Arc::new(ObjectLibrary {
 			parent_project: weak_parent.clone(),
@@ -2407,23 +2399,13 @@ fn test_pbxproj_generation() {
 				}],
 				..Default::default()
 			},
-			link_public: Vec::new(),
-			link_private: Vec::new(),
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		});
 		let arithmetic = Arc::new(InterfaceLibrary {
 			parent_project: weak_parent.clone(),
 			name: "arithmetic".to_owned(),
 			links: vec![LinkPtr::Static(adder.clone()), LinkPtr::Object(subtracter.clone())],
-			include_dirs: Vec::new(),
-			defines: Vec::new(),
-			link_flags: Vec::new(),
+			..Default::default()
 		});
 		let exe = Arc::new(Executable {
 			parent_project: weak_parent.clone(),
@@ -2433,44 +2415,31 @@ fn test_pbxproj_generation() {
 				..Default::default()
 			},
 			links: vec![LinkPtr::Interface(arithmetic.clone())],
-			include_dirs: Vec::new(),
-			defines: Vec::new(),
-			link_flags: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		});
 		Project {
 			info: Arc::new(crate::project::ProjectInfo {
 				name: "basic".to_owned(),
 				path: PathBuf::from("/path/to/basic"),
 			}),
-			dependencies: Vec::new(),
 			executables: vec![exe],
 			link_targets: vec![
 				LinkPtr::Object(subtracter.clone()),
 				LinkPtr::Static(adder.clone()),
 				LinkPtr::Interface(arithmetic.clone()),
 			],
+			..Default::default()
 		}
 	});
 
 	let toolchain = Toolchain {
-		msvc_platforms: Vec::new(),
 		xcode_platforms: vec!["arm64".to_owned(), "x86_64".to_owned()],
-		c_compiler: None,
 		cpp_compiler: Some(Box::new(TestCompiler {})),
-		scan_deps: None,
-		nasm_assembler: None,
 		static_linker: Some(vec!["llvm-ar".to_owned()]),
-		shared_linker: None,
 		exe_linker: Some(Box::new(TestCompiler {})),
 		profile: BTreeMap::<String, Profile>::from([(
 			"Debug".to_owned(),
 			Profile {
-				c_compile_flags: Vec::new(),
-				cpp_compile_flags: Vec::new(),
-				nasm_assemble_flags: Vec::new(),
-				vcxproj: None,
 				xcodeproj: Some(XcodeprojectProfile {
 					native_target: BTreeMap::from([(
 						"STRINGS_FILE_OUTPUT_ENCODING".to_owned(),
@@ -2481,8 +2450,10 @@ fn test_pbxproj_generation() {
 						PbxItem::String("NO".to_owned()),
 					)]),
 				}),
+				..Default::default()
 			},
 		)]),
+		..Default::default()
 	};
 	let global_opts = GlobalOptions {
 		c_standard: Some("17".to_owned()),
@@ -2523,16 +2494,7 @@ fn test_xcode_transform() {
 		let adder = Arc::new(StaticLibrary {
 			parent_project: weak_parent.clone(),
 			name: "adder".to_owned(),
-			sources: crate::misc::Sources::default(),
-			link_public: Vec::new(),
-			link_private: Vec::new(),
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		});
 		let iface = Arc::new(InterfaceLibrary {
 			parent_project: weak_parent.clone(),
@@ -2543,27 +2505,22 @@ fn test_xcode_transform() {
 				name: "iface_inc".to_owned(),
 			}],
 			defines: vec!["IFACE_DEF=1".to_owned()],
-			link_flags: Vec::new(),
+			..Default::default()
 		});
 		let exe = Arc::new(Executable {
 			parent_project: weak_parent.clone(),
 			name: "basic.exe".to_owned(),
-			sources: crate::misc::Sources::default(),
 			links: vec![LinkPtr::Interface(iface.clone())],
-			include_dirs: Vec::new(),
-			defines: Vec::new(),
-			link_flags: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		});
 		Project {
 			info: Arc::new(crate::project::ProjectInfo {
 				name: "basic".to_owned(),
 				path: PathBuf::from("/path/to/basic"),
 			}),
-			dependencies: Vec::new(),
 			executables: vec![exe],
 			link_targets: vec![LinkPtr::Static(adder.clone()), LinkPtr::Interface(iface.clone())],
+			..Default::default()
 		}
 	});
 
@@ -2572,11 +2529,8 @@ fn test_xcode_transform() {
 		profile: BTreeMap::<String, Profile>::from([(
 			"Debug".to_owned(),
 			Profile {
-				c_compile_flags: Vec::new(),
-				cpp_compile_flags: Vec::new(),
-				nasm_assemble_flags: Vec::new(),
-				vcxproj: None,
 				xcodeproj: Some(XcodeprojectProfile { native_target: BTreeMap::new(), project: BTreeMap::new() }),
+				..Default::default()
 			},
 		)]),
 		..Default::default()
