@@ -99,6 +99,7 @@ struct ManifestOptions {
 }
 
 #[derive(Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct GlobalOptions {
 	pub c_standard: Option<String>,
 	pub cpp_standard: Option<String>,

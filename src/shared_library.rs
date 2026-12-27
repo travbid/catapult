@@ -13,6 +13,7 @@ use crate::{
 };
 
 #[derive(Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct SharedLibrary {
 	pub parent_project: Weak<Project>,
 	pub name: String,

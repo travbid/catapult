@@ -16,6 +16,7 @@ const PAD: &str = "";
 const INDENT_SIZE: usize = 4;
 
 #[derive(Clone, Debug, Allocative, ProvidesStaticType, NoSerialize)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct StarContext {
 	pub c_compiler: Option<StarContextCompiler>,
 	pub cpp_compiler: Option<StarContextCompiler>,

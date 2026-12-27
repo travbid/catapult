@@ -1618,15 +1618,8 @@ mod tests {
 			parent_project: parent.clone(),
 			name: name.to_owned(),
 			sources,
-			link_public: Vec::new(),
 			link_private,
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		})
 	}
 
@@ -1640,15 +1633,8 @@ mod tests {
 			parent_project: parent.clone(),
 			name: name.to_owned(),
 			sources,
-			link_public: Vec::new(),
 			link_private,
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		})
 	}
 
@@ -1658,11 +1644,7 @@ mod tests {
 			name: name.to_owned(),
 			sources,
 			links,
-			include_dirs: Vec::new(),
-			defines: Vec::new(),
-			link_flags: Vec::new(),
-			generator_vars: None,
-			output_name: None,
+			..Default::default()
 		})
 	}
 
@@ -1705,7 +1687,6 @@ mod tests {
 					name: "test_project".to_owned(),
 					path: PathBuf::from("."),
 				}),
-				dependencies: Vec::new(),
 				executables: vec![executable(
 					weak_parent,
 					"main",
@@ -1714,6 +1695,7 @@ mod tests {
 				)],
 				// List shared before add_lib to verify on-demand link resolution without duplication.
 				link_targets: vec![LinkPtr::Shared(shared), LinkPtr::Static(add_lib)],
+				..Default::default()
 			}
 		});
 		let toolchain = Toolchain {
@@ -1736,7 +1718,7 @@ mod tests {
 			},
 			target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
 			toolchain,
-			star_context: StarContext { c_compiler: None, cpp_compiler: None },
+			star_context: StarContext::default(),
 		};
 		let mut state = NinjaGenerationState::default();
 		let result = Ninja::generate_inner(&project, &generator_opts, &mut state);
@@ -1876,31 +1858,26 @@ mod tests {
 	fn test_windows_shared_lib_implicit_import_lib() {
 		let project = Arc::new_cyclic(|weak_parent| Project {
 			info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
-			dependencies: Vec::new(),
-			executables: Vec::new(),
 			link_targets: vec![LinkPtr::Shared(shared_lib(
 				weak_parent,
 				"mylib",
 				Sources { cpp: vec![src_path("mylib.cpp")], ..Default::default() },
 				Vec::new(),
 			))],
+			..Default::default()
 		});
 
 		let generator_opts = GeneratorOpts {
 			build_dir: PathBuf::from("build"),
 			profile: Profile::default(),
-			global_opts: GlobalOptions {
-				c_standard: None,
-				cpp_standard: Some("23".to_owned()),
-				position_independent_code: None,
-			},
+			global_opts: GlobalOptions { cpp_standard: Some("23".to_owned()), ..Default::default() },
 			target_platform: TargetPlatform::from_target_triple("x86_64-pc-windows-msvc"),
 			toolchain: Toolchain {
 				cpp_compiler: Some(Box::new(TestCompiler { target: "x86_64-pc-windows-msvc", pic: false })),
 				shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
 				..Default::default()
 			},
-			star_context: StarContext { c_compiler: None, cpp_compiler: None },
+			star_context: StarContext::default(),
 		};
 
 		let mut state = NinjaGenerationState::default();
@@ -1979,19 +1956,15 @@ mod tests {
 						name: "mod_proj".to_owned(),
 						path: PathBuf::from("."),
 					}),
-					dependencies: Vec::new(),
 					executables: vec![exe],
 					link_targets: vec![LinkPtr::Static(lib_a), LinkPtr::Static(lib_b)],
+					..Default::default()
 				}
 			});
 			let opts = GeneratorOpts {
 				build_dir: PathBuf::from("build"),
 				profile: Profile::default(),
-				global_opts: GlobalOptions {
-					c_standard: None,
-					cpp_standard: Some("23".to_owned()),
-					position_independent_code: None,
-				},
+				global_opts: GlobalOptions { cpp_standard: Some("23".to_owned()), ..Default::default() },
 				target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
 				toolchain: Toolchain {
 					cpp_compiler: Some(TestCompiler::linux(true)),
@@ -2000,7 +1973,7 @@ mod tests {
 					scan_deps,
 					..Default::default()
 				},
-				star_context: StarContext { c_compiler: None, cpp_compiler: None },
+				star_context: StarContext::default(),
 			};
 			let mut state = NinjaGenerationState::default();
 			Ninja::generate_inner(&project, &opts, &mut state)?;
