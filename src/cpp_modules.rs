@@ -128,12 +128,29 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 
 	let mut dd_content = String::from("ninja_dyndep_version = 1\n\n");
 	let mut pending_files = Vec::<(PathBuf, String)>::new();
+	let mut missing_errors = Vec::<String>::new();
 
 	for rule in &input_rules {
+		let mut rule_missing = false;
+		let mut seen_missing = HashSet::<&str>::new();
 		for req in &rule.direct_requires {
 			if direct_pcm_map.get(req).is_none() {
-				return Err(format!("Required module not found: {}", req));
+				rule_missing = true;
+				if seen_missing.insert(req.as_str()) {
+					if all_pcm_map.get(req).is_some() {
+						missing_errors.push(format!(
+							"Required module is a private transitive dependency: {} (required by {})",
+							req, rule.primary_output
+						));
+					} else {
+						missing_errors
+							.push(format!("Required module not found: {} (required by {})", req, rule.primary_output));
+					}
+				}
 			}
+		}
+		if rule_missing {
+			continue;
 		}
 
 		// Expand transitive module requirements because Clang needs BMI mappings for indirect imports.
@@ -146,10 +163,17 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			}
 		}
 		while let Some(logical_name) = queue.pop_front() {
-			let path = all_pcm_map
-				.get(&logical_name)
-				.ok_or_else(|| format!("Transitive required module not found: {}", logical_name))?
-				.clone();
+			let path = match all_pcm_map.get(&logical_name) {
+				Some(path) => path.clone(),
+				None => {
+					rule_missing = true;
+					missing_errors.push(format!(
+						"Transitive required module not found: {} (required by {})",
+						logical_name, rule.primary_output
+					));
+					continue;
+				}
+			};
 			if path == rule.primary_output {
 				return Err(format!("Cyclic module dependency: {}", logical_name));
 			}
@@ -161,6 +185,9 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 					}
 				}
 			}
+		}
+		if rule_missing {
+			continue;
 		}
 
 		dd_content.push_str("build ");
@@ -185,6 +212,10 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			let mm_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
 			pending_files.push((mm_path, mm_content));
 		}
+	}
+
+	if !missing_errors.is_empty() {
+		return Err(missing_errors.join("\n"));
 	}
 
 	pending_files.push((args.dd_out.clone(), dd_content));
@@ -408,7 +439,7 @@ mod tests {
 		assert_eq!(fs::metadata(&dd_out).unwrap().modified().unwrap(), old_time);
 		assert_eq!(fs::metadata(&mm_path).unwrap().modified().unwrap(), old_time);
 
-		// Directly importing private-transitive module A must fail.
+		// Directly importing private-transitive module A and an unknown module reports both errors.
 		let direct_a_json = dir.join("direct_a.json");
 		fs::write(
 			&direct_a_json,
@@ -416,23 +447,25 @@ mod tests {
 				"rules": [{
 					"primary-output": main_obj.to_string_lossy(),
 					"provides": [],
-					"requires": [{"logical-name": "A", "lookup-method": "by-name"}]
+					"requires": [
+						{"logical-name": "A", "lookup-method": "by-name"},
+						{"logical-name": "missing_mod", "lookup-method": "by-name"}
+					]
 				}]
 			})
 			.to_string(),
 		)
 		.unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("fail.dd"),
-				cpp_inputs: vec![direct_a_json],
-				deps: vec![b_json],
-				transitive_deps: vec![a_json],
-				module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-				..Default::default()
-			})
-			.is_err()
-		);
+		let err = collate_modules(&CollateArgs {
+			dd_out: dir.join("fail.dd"),
+			cpp_inputs: vec![direct_a_json],
+			deps: vec![b_json],
+			transitive_deps: vec![a_json],
+			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
+			..Default::default()
+		})
+		.unwrap_err();
+		assert_eq!(err.lines().count(), 2);
 
 		let _ = fs::remove_dir_all(&dir);
 	}

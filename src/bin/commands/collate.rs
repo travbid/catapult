@@ -42,7 +42,9 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 	};
 
 	if let Err(err) = collate_modules(&args) {
-		eprintln!("Error: {}", err);
+		for line in err.lines() {
+			eprintln!("Error: {}", line);
+		}
 		return Err(());
 	}
 
