@@ -128,28 +128,28 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 
 	// Resolve and validate all rules before writing any files to disk.
 	let mut resolved_rules = Vec::<ResolvedRule<'_>>::with_capacity(input_rules.len());
-	let mut missing_errors = Vec::<String>::new();
+	let mut validation_errors = Vec::<String>::new();
 
 	for rule in &input_rules {
-		let mut rule_missing = false;
+		let mut rule_has_errors = false;
 		let mut seen_missing = HashSet::<&str>::new();
 		for req in &rule.direct_requires {
 			if direct_pcm_map.get(req).is_none() {
-				rule_missing = true;
+				rule_has_errors = true;
 				if seen_missing.insert(req.as_str()) {
 					if all_pcm_map.get(req).is_some() {
-						missing_errors.push(format!(
+						validation_errors.push(format!(
 							"Required module is a private transitive dependency: {} (required by {})",
 							req, rule.primary_output
 						));
 					} else {
-						missing_errors
+						validation_errors
 							.push(format!("Required module not found: {} (required by {})", req, rule.primary_output));
 					}
 				}
 			}
 		}
-		if rule_missing {
+		if rule_has_errors {
 			continue;
 		}
 
@@ -166,8 +166,8 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			let path = match all_pcm_map.get(logical_name) {
 				Some(path) => path.as_str(),
 				None => {
-					rule_missing = true;
-					missing_errors.push(format!(
+					rule_has_errors = true;
+					validation_errors.push(format!(
 						"Transitive required module not found: {} (required by {})",
 						logical_name, rule.primary_output
 					));
@@ -175,7 +175,9 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 				}
 			};
 			if path == rule.primary_output {
-				return Err(format!("Cyclic module dependency: {}", logical_name));
+				rule_has_errors = true;
+				validation_errors.push(format!("Cyclic module dependency: {}", logical_name));
+				continue;
 			}
 			resolved.push((logical_name, path));
 			if let Some(trans_reqs) = module_requires.get(logical_name) {
@@ -186,15 +188,15 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 				}
 			}
 		}
-		if rule_missing {
+		if rule_has_errors {
 			continue;
 		}
 
 		resolved_rules.push(ResolvedRule { primary_output: rule.primary_output.as_str(), resolved });
 	}
 
-	if !missing_errors.is_empty() {
-		return Err(missing_errors.join("\n"));
+	if !validation_errors.is_empty() {
+		return Err(validation_errors.join("\n"));
 	}
 
 	// Build and validate the dyndep file first so invalid Ninja paths fail before any file is written.
