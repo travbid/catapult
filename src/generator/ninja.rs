@@ -26,7 +26,7 @@ use crate::{
 	starlark_generator::eval_vars,
 	starlark_object_library::StarGeneratorVars,
 	static_library::StaticLibrary,
-	target::{LinkTarget, Target},
+	target::Target,
 	toolchain::{
 		Profile,
 		compiler::{
@@ -694,32 +694,61 @@ fn build_link_arg(
 	own_module_scans: &[NinjaPath],
 	link_public: &[LinkPtr],
 	link_private: &[LinkPtr],
-	state: &NinjaGenerationState,
-) -> LinkArg {
+	generator_opts: &GeneratorOpts,
+	state: &mut NinjaGenerationState,
+) -> Result<LinkArg, String> {
 	let mut public_cpp20_deps: IndexSet<_> = own_module_scans.iter().cloned().collect();
-	for link in link_public {
-		let arg = &state.link_targets[link];
-		public_cpp20_deps.extend(arg.public_cpp20_deps.iter().cloned());
-	}
-
 	let mut transitive_cpp20_deps = public_cpp20_deps.clone();
 	for link in link_public {
-		let arg = &state.link_targets[link];
+		let arg = ensure_link_target(link, generator_opts, state)?;
+		public_cpp20_deps.extend(arg.public_cpp20_deps.iter().cloned());
 		transitive_cpp20_deps.extend(arg.transitive_cpp20_deps.iter().cloned());
 	}
 	// Downstream consumers importing this target's module interfaces also need BMIs for private module dependencies.
 	if !own_module_scans.is_empty() {
 		for link in link_private {
-			let arg = &state.link_targets[link];
+			let arg = ensure_link_target(link, generator_opts, state)?;
 			transitive_cpp20_deps.extend(arg.transitive_cpp20_deps.iter().cloned());
 		}
 	}
 
-	LinkArg {
+	Ok(LinkArg {
 		libs,
 		public_cpp20_deps: public_cpp20_deps.into_iter().collect(),
 		transitive_cpp20_deps: transitive_cpp20_deps.into_iter().collect(),
+	})
+}
+
+struct ResolvedLinkInputs {
+	linker_inputs: Vec<NinjaPath>,
+	rpaths: Vec<String>,
+}
+
+fn collect_link_inputs(
+	own_linker_inputs: Vec<NinjaPath>,
+	internal_links: &[LinkPtr],
+	generator_opts: &GeneratorOpts,
+	state: &mut NinjaGenerationState,
+) -> Result<ResolvedLinkInputs, String> {
+	let mut linker_inputs: IndexSet<_> = own_linker_inputs.into_iter().collect();
+	let mut rpaths = IndexSet::new();
+	for link in internal_links {
+		let link_outputs = &ensure_link_target(link, generator_opts, state)?.libs;
+		linker_inputs.extend(link_outputs.iter().cloned());
+		if matches!(link, LinkPtr::Shared(_)) {
+			rpaths.extend(link_outputs.iter().map(|path| {
+				Path::new(path.as_str())
+					.parent()
+					.expect("shared library output path has a parent directory")
+					.to_string_lossy()
+					.into_owned()
+			}));
+		}
 	}
+	Ok(ResolvedLinkInputs {
+		linker_inputs: linker_inputs.into_iter().collect(),
+		rpaths: rpaths.into_iter().collect(),
+	})
 }
 
 fn add_static_lib_target(
@@ -797,7 +826,7 @@ fn add_static_lib_target(
 		rule_name: "phony".to_owned(),
 		..Default::default()
 	});
-	Ok(build_link_arg(output_targets, &compiled.module_scans, &lib.link_public, &lib.link_private, state))
+	build_link_arg(output_targets, &compiled.module_scans, &lib.link_public, &lib.link_private, generator_opts, state)
 }
 
 fn add_object_lib_target(
@@ -839,24 +868,15 @@ fn add_object_lib_target(
 		&mut state.rules,
 	)?;
 
-	let mut linker_inputs: IndexSet<_> = compiled.linker_inputs.into_iter().collect();
-	for link in &lib.public_links_recursive() {
-		match link {
-			LinkPtr::Static(_) | LinkPtr::Shared(_) => {
-				let link_outputs = &ensure_link_target(link, generator_opts, state)?.libs;
-				linker_inputs.extend(link_outputs.iter().cloned());
-			}
-			LinkPtr::Object(_) | LinkPtr::Interface(_) => {}
-		}
-	}
 	state.build_lines.extend(compiled.build_lines);
-	Ok(build_link_arg(
-		linker_inputs.into_iter().collect(),
+	build_link_arg(
+		compiled.linker_inputs,
 		&compiled.module_scans,
 		&lib.link_public,
 		&lib.link_private,
+		generator_opts,
 		state,
-	))
+	)
 	// Omit phony rules for object libraries
 }
 
@@ -865,10 +885,7 @@ fn add_interface_lib_target(
 	generator_opts: &GeneratorOpts,
 	state: &mut NinjaGenerationState,
 ) -> Result<LinkArg, String> {
-	for link in &lib.links {
-		ensure_link_target(link, generator_opts, state)?;
-	}
-	Ok(build_link_arg(Vec::new(), &[], &lib.links, &[], state))
+	build_link_arg(Vec::new(), &[], &lib.links, &[], generator_opts, state)
 }
 
 fn add_shared_lib_target(
@@ -912,12 +929,7 @@ fn add_shared_lib_target(
 		&mut state.rules,
 	)?;
 
-	let mut linker_inputs: IndexSet<_> = compiled.linker_inputs.into_iter().collect();
-	for link in &lib.internal_links() {
-		let link_outputs = &ensure_link_target(link, generator_opts, state)?.libs;
-		linker_inputs.extend(link_outputs.iter().cloned());
-	}
-	let linker_inputs = linker_inputs.into_iter().collect();
+	let resolved_links = collect_link_inputs(compiled.linker_inputs, &lib.internal_links(), generator_opts, state)?;
 	let rule_name = match &state.rules.link_shared {
 		Some(x) => x.name.clone(),
 		None => {
@@ -936,10 +948,14 @@ fn add_shared_lib_target(
 			rule_name
 		}
 	};
-	let mut link_flags = Vec::new();
+	let mut link_flags: Vec<String> = target_platform
+		.runtime_search_path_flags(&resolved_links.rpaths)
+		.iter()
+		.map(|flag| quote_shell_arg(flag))
+		.collect();
 	link_flags.extend(lib.internal_link_flags());
 	if let Some(soname_flag) = target_platform.shared_runtime_identity_flags(lib.output_name()) {
-		link_flags.push(soname_flag);
+		link_flags.push(quote_shell_arg(&soname_flag));
 	}
 	let runtime_artifact_path =
 		output_path(build_dir, &lib.project().info.name, lib.output_name(), &target_platform.shared_lib_ext)?; // foo.dll
@@ -952,7 +968,7 @@ fn add_shared_lib_target(
 	};
 	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
-		inputs: linker_inputs,
+		inputs: resolved_links.linker_inputs,
 		output_targets: vec![runtime_artifact_path.clone()],
 		implicit_outputs,
 		rule_name,
@@ -965,13 +981,14 @@ fn add_shared_lib_target(
 		rule_name: "phony".to_owned(),
 		..Default::default()
 	});
-	Ok(build_link_arg(
+	build_link_arg(
 		vec![link_artifact_path],
 		&compiled.module_scans,
 		&lib.link_public,
 		&lib.link_private,
+		generator_opts,
 		state,
-	))
+	)
 }
 
 fn add_executable_target(
@@ -1021,31 +1038,7 @@ fn add_executable_target(
 		&mut state.rules,
 	)?;
 
-	let mut linker_inputs: IndexSet<_> = compiled.linker_inputs.into_iter().collect();
-	let mut rpaths = IndexSet::new();
-	for link in &exe.links {
-		let link_outputs = &ensure_link_target(link, generator_opts, state)?.libs;
-		linker_inputs.extend(link_outputs.iter().cloned());
-
-		match link {
-			LinkPtr::Shared(_) => {
-				rpaths.extend(link_outputs.iter().map(|p| {
-					std::path::PathBuf::from(p.as_str())
-						.parent()
-						.unwrap()
-						.to_string_lossy()
-						.into_owned()
-				}));
-			}
-			_ => {}
-		};
-
-		for translink in &link.public_links_recursive() {
-			let link_outputs = &ensure_link_target(translink, generator_opts, state)?.libs;
-			linker_inputs.extend(link_outputs.iter().cloned());
-		}
-	}
-	let linker_inputs = linker_inputs.into_iter().collect();
+	let resolved_links = collect_link_inputs(compiled.linker_inputs, &exe.internal_links(), generator_opts, state)?;
 	let rule_name = match &state.rules.link_exe {
 		Some(x) => x.name.clone(),
 		None => {
@@ -1064,11 +1057,11 @@ fn add_executable_target(
 			rule_name
 		}
 	};
-	let mut link_exe_flags = Vec::new();
-	if !rpaths.is_empty() {
-		let rpaths = rpaths.into_iter().collect::<Vec<_>>();
-		link_exe_flags.extend(target_platform.runtime_search_path_flags(&rpaths));
-	}
+	let mut link_flags: Vec<String> = target_platform
+		.runtime_search_path_flags(&resolved_links.rpaths)
+		.iter()
+		.map(|flag| quote_shell_arg(flag))
+		.collect();
 	if let Some(true) = global_opts.position_independent_code {
 		if let Some(pie_flag) = toolchain
 			.exe_linker
@@ -1076,15 +1069,14 @@ fn add_executable_target(
 			.unwrap()
 			.position_independent_executable_flag()
 		{
-			link_exe_flags.push(pie_flag);
+			link_flags.push(pie_flag);
 		}
 	}
-	let mut link_flags = link_exe_flags.clone();
 	link_flags.extend(exe.internal_link_flags());
 	let out_name = output_path(build_dir, &exe.project().info.name, exe.output_name(), &target_platform.exe_ext)?;
 	state.build_lines.extend(compiled.build_lines);
 	state.build_lines.push(NinjaBuild {
-		inputs: linker_inputs,
+		inputs: resolved_links.linker_inputs,
 		output_targets: vec![out_name.clone()],
 		rule_name,
 		keyval_set: HashMap::from([("LINK_FLAGS".to_string(), link_flags)]),
@@ -1926,6 +1918,110 @@ mod tests {
 				.as_string()
 				.contains(&format!("  command = {} qc ", quote_rule_arg("/my dir/$ar")))
 		);
+	}
+
+	#[test]
+	fn test_link_inputs_and_rpaths_propagation() {
+		let subproj = Arc::new_cyclic(|weak_sub| Project {
+			info: Arc::new(crate::project::ProjectInfo { name: "sub_proj".to_owned(), path: PathBuf::from("sub") }),
+			link_targets: vec![LinkPtr::Shared(shared_lib(
+				weak_sub,
+				"sub_dyn",
+				Sources::default(),
+				Vec::new(),
+			))],
+			..Default::default()
+		});
+		let sub_dyn = subproj.link_targets[0].clone();
+
+		let project = Arc::new_cyclic(|weak_parent| {
+			let obj_priv = static_lib(weak_parent, "obj_priv", Sources::default(), Vec::new());
+			let iface_dep = static_lib(weak_parent, "iface_dep", Sources::default(), Vec::new());
+			let iface = Arc::new(InterfaceLibrary {
+				parent_project: weak_parent.clone(),
+				name: "iface".to_owned(),
+				links: vec![sub_dyn.clone(), LinkPtr::Static(iface_dep.clone())],
+				..Default::default()
+			});
+			let obj = Arc::new(ObjectLibrary {
+				parent_project: weak_parent.clone(),
+				name: "obj".to_owned(),
+				sources: Sources { cpp: vec![src_path("obj.cpp")], ..Default::default() },
+				link_private: vec![LinkPtr::Static(obj_priv.clone())],
+				link_public: vec![LinkPtr::Interface(iface.clone())],
+				..Default::default()
+			});
+			let shared_priv = static_lib(weak_parent, "shared_priv", Sources::default(), Vec::new());
+			let direct_dyn = shared_lib(
+				weak_parent,
+				"direct_dyn",
+				Sources::default(),
+				vec![LinkPtr::Static(shared_priv.clone()), sub_dyn.clone()],
+			);
+			let exe = executable(
+				weak_parent,
+				"app",
+				Sources::default(),
+				vec![LinkPtr::Object(obj.clone()), LinkPtr::Shared(direct_dyn.clone())],
+			);
+			Project {
+				info: Arc::new(crate::project::ProjectInfo { name: "main_proj".to_owned(), path: PathBuf::from(".") }),
+				dependencies: vec![subproj.clone()],
+				executables: vec![exe],
+				// Place iface and obj before their local dependencies to exercise on-demand resolution.
+				link_targets: vec![
+					LinkPtr::Interface(iface),
+					LinkPtr::Object(obj),
+					LinkPtr::Shared(direct_dyn),
+					LinkPtr::Static(iface_dep),
+					LinkPtr::Static(obj_priv),
+					LinkPtr::Static(shared_priv),
+				],
+			}
+		});
+
+		let opts = GeneratorOpts {
+			build_dir: PathBuf::from("build dir"),
+			profile: Profile::default(),
+			global_opts: GlobalOptions { cpp_standard: Some("17".to_owned()), ..Default::default() },
+			target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
+			toolchain: Toolchain {
+				cpp_compiler: Some(TestCompiler::linux(true)),
+				static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
+				shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
+				exe_linker: Some(TestCompiler::linux(true)),
+				..Default::default()
+			},
+			star_context: StarContext::default(),
+		};
+
+		let mut state = NinjaGenerationState::default();
+		Ninja::generate_inner(&project, &opts, &mut state).unwrap();
+
+		fn file_names(build: &NinjaBuild) -> Vec<&str> {
+			build
+				.inputs
+				.iter()
+				.map(|p| Path::new(p.as_str()).file_name().unwrap().to_str().unwrap())
+				.collect()
+		}
+		let main_rpath =
+			quote_shell_arg(&format!("-Wl,-rpath,{}", PathBuf::from("build dir").join("main_proj").display()));
+		let sub_rpath =
+			quote_shell_arg(&format!("-Wl,-rpath,{}", PathBuf::from("build dir").join("sub_proj").display()));
+
+		let exe_build = state.build_lines.iter().find(|b| b.rule_name == "link_exe").unwrap();
+		assert_eq!(file_names(exe_build), ["obj.cpp.o", "direct_dyn.so", "obj_priv.a", "sub_dyn.so", "iface_dep.a"]);
+		let exe_flags = exe_build.keyval_set["LINK_FLAGS"].clone();
+		assert_eq!(exe_flags, [main_rpath, sub_rpath.clone()]);
+
+		let shared_build = state
+			.build_lines
+			.iter()
+			.find(|b| b.rule_name == "link_shared" && b.output_targets[0].as_str().ends_with("direct_dyn.so"))
+			.unwrap();
+		assert_eq!(file_names(shared_build), ["shared_priv.a", "sub_dyn.so"]);
+		assert!(shared_build.keyval_set["LINK_FLAGS"].contains(&sub_rpath));
 	}
 
 	mod cpp_modules {

@@ -4,6 +4,7 @@ use core::{
 	hash,
 };
 use std::{
+	collections::HashSet,
 	path::PathBuf, //
 	sync::Arc,
 };
@@ -12,6 +13,18 @@ use crate::{
 	link_type::LinkPtr, //
 	project::Project,
 };
+
+pub(crate) fn collect_link_flags(links: Vec<LinkPtr>, own_flags: &[String]) -> Vec<String> {
+	let mut seen = HashSet::new();
+	let mut flags = Vec::new();
+	for link in links {
+		if seen.insert(link.clone()) {
+			flags.extend(link.public_link_flags().iter().cloned());
+		}
+	}
+	flags.extend(own_flags.iter().cloned());
+	flags
+}
 
 pub trait Target: fmt::Debug + Send + Sync {
 	fn name(&self) -> &str;
@@ -29,7 +42,10 @@ pub trait LinkTarget: Target {
 
 	fn public_defines_recursive(&self) -> Vec<String>;
 
-	fn public_link_flags_recursive(&self) -> Vec<String>;
+	fn public_link_flags(&self) -> &[String];
+	fn public_link_flags_recursive(&self) -> Vec<String> {
+		collect_link_flags(self.public_links_recursive(), self.public_link_flags())
+	}
 
 	fn public_links(&self) -> Vec<LinkPtr>;
 	fn public_links_recursive(&self) -> Vec<LinkPtr>;
