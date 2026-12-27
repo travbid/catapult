@@ -5,7 +5,7 @@ use clap::ArgMatches;
 use catapult::cpp_modules::{CollateArgs, collate_modules};
 
 pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
-	let dd_out = PathBuf::from(matches.get_one::<String>("dyndep-file").unwrap());
+	let dyndep_out = PathBuf::from(matches.get_one::<String>("dyndep-file").unwrap());
 	let module_inputs = matches
 		.get_many::<String>("module-in")
 		.into_iter()
@@ -33,7 +33,7 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 	let module_file_flag = matches.get_one::<String>("module-file-flag").cloned();
 
 	let args = CollateArgs {
-		dd_out,
+		dyndep_out,
 		module_inputs,
 		cpp_inputs,
 		deps,

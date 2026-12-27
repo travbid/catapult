@@ -11,7 +11,7 @@ use crate::{generator::ninja::NinjaPath, misc::index_map::IndexMap};
 
 #[derive(Debug, Default)]
 pub struct CollateArgs {
-	pub dd_out: PathBuf,
+	pub dyndep_out: PathBuf,
 	pub module_inputs: Vec<PathBuf>,
 	pub cpp_inputs: Vec<PathBuf>,
 	pub deps: Vec<PathBuf>,
@@ -196,35 +196,35 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 	}
 
 	// Build and validate the dyndep file first so invalid Ninja paths fail before any file is written.
-	let mut dd_content = String::from("ninja_dyndep_version = 1\n\n");
+	let mut dyndep_content = String::from("ninja_dyndep_version = 1\n\n");
 	for rule in &resolved_rules {
-		dd_content.push_str("build ");
-		dd_content.push_str(&NinjaPath::new(rule.primary_output)?.escape());
-		dd_content.push_str(": dyndep");
+		dyndep_content.push_str("build ");
+		dyndep_content.push_str(&NinjaPath::new(rule.primary_output)?.escape());
+		dyndep_content.push_str(": dyndep");
 		if !rule.resolved.is_empty() {
-			dd_content.push_str(" |");
+			dyndep_content.push_str(" |");
 			for (_, require_path) in &rule.resolved {
-				dd_content.push(' ');
-				dd_content.push_str(&NinjaPath::new(require_path)?.escape());
+				dyndep_content.push(' ');
+				dyndep_content.push_str(&NinjaPath::new(require_path)?.escape());
 			}
 		}
-		dd_content.push_str("\n\n");
+		dyndep_content.push_str("\n\n");
 	}
 
 	let mut staged_files = StagedFiles(VecDeque::new());
 	if let Some((prefix, middle, suffix)) = module_file_flag_parts {
 		for rule in &resolved_rules {
-			let mut mm_content = String::new();
+			let mut modmap_content = String::new();
 			for (logical_name, require_path) in &rule.resolved {
 				let formatted = format!("{}{}{}{}{}", prefix, logical_name, middle, require_path, suffix);
-				mm_content.push_str(&escape_rsp_arg(&formatted));
-				mm_content.push('\n');
+				modmap_content.push_str(&escape_rsp_arg(&formatted));
+				modmap_content.push('\n');
 			}
-			let mm_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
-			staged_files.stage_if_changed(&mm_path, &mm_content)?;
+			let modmap_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
+			staged_files.stage_if_changed(&modmap_path, &modmap_content)?;
 		}
 	}
-	staged_files.stage_if_changed(&args.dd_out, &dd_content)?;
+	staged_files.stage_if_changed(&args.dyndep_out, &dyndep_content)?;
 
 	while let Some((tmp_path, final_path)) = staged_files.0.front() {
 		fs::rename(tmp_path, final_path)
@@ -337,17 +337,41 @@ fn register_rule_providers(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use std::time::{SystemTime, UNIX_EPOCH};
+	use std::sync::atomic::{AtomicUsize, Ordering};
 
-	fn make_temp_dir(prefix: &str) -> PathBuf {
-		let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-		let dir = std::env::temp_dir().join(format!("catapult_test_{}_{}_{}", prefix, std::process::id(), nanos));
-		fs::create_dir_all(&dir).unwrap();
-		dir
+	const MODULE_FILE_FLAG: &str = "-fmodule-file={}={}";
+
+	struct TempDir(PathBuf);
+
+	impl TempDir {
+		fn new(prefix: &str) -> Self {
+			static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+			let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+			let path = std::env::temp_dir().join(format!("catapult_test_{}_{}_{}", prefix, std::process::id(), id));
+			fs::create_dir_all(&path).unwrap();
+			Self(path)
+		}
+
+		fn join(&self, name: &str) -> PathBuf {
+			self.0.join(name)
+		}
+
+		fn write_file(&self, name: &str, content: &str) -> PathBuf {
+			let path = self.0.join(name);
+			fs::write(&path, content).unwrap();
+			path
+		}
+	}
+
+	impl Drop for TempDir {
+		fn drop(&mut self) {
+			// Ignore cleanup failures so test panic details remain visible.
+			let _ = fs::remove_dir_all(&self.0);
+		}
 	}
 
 	#[test]
-	fn test_escape_rsp_arg() {
+	fn escape_rsp_arg_handles_special_chars() {
 		assert_eq!(escape_rsp_arg("-fmodule-file=m=/usr/build/m.pcm"), "-fmodule-file=m=/usr/build/m.pcm");
 		#[cfg(windows)]
 		assert_eq!(escape_rsp_arg(r"-fmodule-file=m=C:\my dir\m.pcm"), r#""-fmodule-file=m=C:/my dir/m.pcm""#);
@@ -355,251 +379,216 @@ mod tests {
 		assert_eq!(escape_rsp_arg(r"-fmodule-file=m=/my dir/a\b.pcm"), r#""-fmodule-file=m=/my dir/a\\b.pcm""#);
 	}
 
-	#[test]
-	fn test_collate_transitive_visibility_and_restat() {
-		let dir = make_temp_dir("collate_trans");
-		let a_json = dir.join("a.json");
-		let b_json = dir.join("b.json");
-		let main_json = dir.join("main.json");
-		let main_obj = dir.join("main.o");
-		let dd_out = dir.join("exe.dd");
+	mod visibility_and_restat {
+		use super::*;
 
-		fs::write(
-			&a_json,
-			r#"{"rules": [{"primary-output": "/build/a.pcm", "provides": [{"logical-name": "A", "is-interface": true}], "requires": []}]}"#,
-		)
-		.unwrap();
-		fs::write(
-			&b_json,
-			r#"{"rules": [{"primary-output": "/build/b.pcm", "provides": [{"logical-name": "B", "is-interface": true}], "requires": [{"logical-name": "A", "lookup-method": "by-name"}]}]}"#,
-		)
-		.unwrap();
-		fs::write(
-			&main_json,
-			serde_json::json!({
-				"rules": [{
-					"primary-output": main_obj.to_string_lossy(),
-					"provides": [],
-					"requires": [{"logical-name": "B", "lookup-method": "by-name"}]
-				}]
-			})
-			.to_string(),
-		)
-		.unwrap();
+		struct Fixture {
+			dir: TempDir,
+			a_json: PathBuf,
+			b_json: PathBuf,
+			main_json: PathBuf,
+			main_obj: PathBuf,
+			dyndep_out: PathBuf,
+		}
 
-		// B is directly visible and A is private-transitive, so importing B resolves both B and A.
-		collate_modules(&CollateArgs {
-			dd_out: dd_out.clone(),
-			cpp_inputs: vec![main_json.clone()],
-			deps: vec![b_json.clone()],
-			transitive_deps: vec![a_json.clone()],
-			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-			..Default::default()
-		})
-		.unwrap();
+		impl Fixture {
+			fn new(name: &str) -> Self {
+				let dir = TempDir::new(name);
+				let main_obj = dir.join("main.o");
+				let a_json = dir.write_file(
+					"a.json",
+					r#"{"rules": [{"primary-output": "/build/a.pcm", "provides": [{"logical-name": "A", "is-interface": true}], "requires": []}]}"#,
+				);
+				let b_json = dir.write_file(
+					"b.json",
+					r#"{"rules": [{"primary-output": "/build/b.pcm", "provides": [{"logical-name": "B", "is-interface": true}], "requires": [{"logical-name": "A", "lookup-method": "by-name"}]}]}"#,
+				);
+				let main_json = dir.write_file(
+					"main.json",
+					&serde_json::json!({
+						"rules": [{
+							"primary-output": main_obj.to_string_lossy(),
+							"provides": [],
+							"requires": [{"logical-name": "B", "lookup-method": "by-name"}]
+						}]
+					})
+					.to_string(),
+				);
+				let dyndep_out = dir.join("exe.dd");
+				Self { dir, a_json, b_json, main_json, main_obj, dyndep_out }
+			}
 
-		let dd = fs::read_to_string(&dd_out).unwrap();
-		assert!(dd.contains("/build/b.pcm"), "dd missing b.pcm: {}", dd);
-		assert!(dd.contains("/build/a.pcm"), "dd missing a.pcm: {}", dd);
+			fn collate(&self, cpp_input: PathBuf) -> Result<(), String> {
+				collate_modules(&CollateArgs {
+					dyndep_out: self.dyndep_out.clone(),
+					cpp_inputs: vec![cpp_input],
+					deps: vec![self.b_json.clone()],
+					transitive_deps: vec![self.a_json.clone()],
+					module_file_flag: Some(MODULE_FILE_FLAG.to_owned()),
+					..Default::default()
+				})
+			}
 
-		let mm_path = PathBuf::from(format!("{}.modmap", main_obj.display()));
-		let mm = fs::read_to_string(&mm_path).unwrap();
-		assert!(mm.contains("-fmodule-file=B=/build/b.pcm"));
-		assert!(mm.contains("-fmodule-file=A=/build/a.pcm"));
+			fn modmap_path(&self) -> PathBuf {
+				PathBuf::from(format!("{}.modmap", self.main_obj.display()))
+			}
+		}
 
-		// Re-running with identical inputs preserves mtimes so Ninja restat prunes rebuilds.
-		let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
-		fs::OpenOptions::new()
-			.write(true)
-			.open(&dd_out)
-			.unwrap()
-			.set_modified(old_time)
-			.unwrap();
-		fs::OpenOptions::new()
-			.write(true)
-			.open(&mm_path)
-			.unwrap()
-			.set_modified(old_time)
-			.unwrap();
-		collate_modules(&CollateArgs {
-			dd_out: dd_out.clone(),
-			cpp_inputs: vec![main_json],
-			deps: vec![b_json.clone()],
-			transitive_deps: vec![a_json.clone()],
-			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-			..Default::default()
-		})
-		.unwrap();
-		assert_eq!(fs::metadata(&dd_out).unwrap().modified().unwrap(), old_time);
-		assert_eq!(fs::metadata(&mm_path).unwrap().modified().unwrap(), old_time);
+		#[test]
+		fn resolves_transitive_deps_into_dyndep_and_modmap() {
+			let f = Fixture::new("collate_trans");
+			// B is directly visible and A is private-transitive, so importing B resolves both B and A.
+			f.collate(f.main_json.clone()).unwrap();
 
-		// Directly importing private-transitive module A and an unknown module reports both errors.
-		let direct_a_json = dir.join("direct_a.json");
-		fs::write(
-			&direct_a_json,
-			serde_json::json!({
-				"rules": [{
-					"primary-output": main_obj.to_string_lossy(),
-					"provides": [],
-					"requires": [
-						{"logical-name": "A", "lookup-method": "by-name"},
-						{"logical-name": "missing_mod", "lookup-method": "by-name"}
-					]
-				}]
-			})
-			.to_string(),
-		)
-		.unwrap();
-		let err = collate_modules(&CollateArgs {
-			dd_out: dir.join("fail.dd"),
-			cpp_inputs: vec![direct_a_json],
-			deps: vec![b_json],
-			transitive_deps: vec![a_json],
-			module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-			..Default::default()
-		})
-		.unwrap_err();
-		assert_eq!(err.lines().count(), 2);
+			let dd = fs::read_to_string(&f.dyndep_out).unwrap();
+			assert!(dd.contains("/build/b.pcm"), "dd missing b.pcm: {}", dd);
+			assert!(dd.contains("/build/a.pcm"), "dd missing a.pcm: {}", dd);
 
-		let _ = fs::remove_dir_all(&dir);
+			let mm = fs::read_to_string(f.modmap_path()).unwrap();
+			assert!(mm.contains("-fmodule-file=B=/build/b.pcm"));
+			assert!(mm.contains("-fmodule-file=A=/build/a.pcm"));
+		}
+
+		#[test]
+		fn preserves_mtimes_for_restat_on_unchanged_inputs() {
+			let f = Fixture::new("collate_restat");
+			f.collate(f.main_json.clone()).unwrap();
+
+			let modmap_path = f.modmap_path();
+			let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+			for path in [&f.dyndep_out, &modmap_path] {
+				fs::OpenOptions::new()
+					.write(true)
+					.open(path)
+					.unwrap()
+					.set_modified(old_time)
+					.unwrap();
+			}
+
+			// Re-running with identical inputs preserves mtimes so Ninja restat prunes rebuilds.
+			f.collate(f.main_json.clone()).unwrap();
+			assert_eq!(fs::metadata(&f.dyndep_out).unwrap().modified().unwrap(), old_time);
+			assert_eq!(fs::metadata(&modmap_path).unwrap().modified().unwrap(), old_time);
+		}
+
+		#[test]
+		fn reports_private_transitive_and_unknown_imports() {
+			let f = Fixture::new("collate_missing");
+			let direct_a = f.dir.write_file(
+				"direct_a.json",
+				&serde_json::json!({
+					"rules": [{
+						"primary-output": f.main_obj.to_string_lossy(),
+						"provides": [],
+						"requires": [
+							{"logical-name": "A", "lookup-method": "by-name"},
+							{"logical-name": "missing_mod", "lookup-method": "by-name"}
+						]
+					}]
+				})
+				.to_string(),
+			);
+			let err = f.collate(direct_a).unwrap_err();
+			assert_eq!(err.lines().count(), 2);
+		}
 	}
 
-	#[test]
-	fn test_collate_duplicate_provider_errors_cleanly() {
-		let dir = make_temp_dir("collate_dup");
-		let a1 = dir.join("a1.json");
-		let a2 = dir.join("a2.json");
-		let dd_out = dir.join("lib.dd");
+	mod validation {
+		use super::*;
 
-		fs::write(
-			&a1,
-			r#"{"rules": [{"primary-output": "/build/a1.pcm", "provides": [{"logical-name": "dup", "is-interface": true}], "requires": []}]}"#,
-		)
-		.unwrap();
-		fs::write(
-			&a2,
-			r#"{"rules": [{"primary-output": "/build/a2.pcm", "provides": [{"logical-name": "dup", "is-interface": true}], "requires": []}]}"#,
-		)
-		.unwrap();
+		#[test]
+		fn duplicate_provider_leaves_no_partial_dd() {
+			let dir = TempDir::new("collate_dup");
+			let a1 = dir.write_file(
+				"a1.json",
+				r#"{"rules": [{"primary-output": "/build/a1.pcm", "provides": [{"logical-name": "dup", "is-interface": true}], "requires": []}]}"#,
+			);
+			let a2 = dir.write_file(
+				"a2.json",
+				r#"{"rules": [{"primary-output": "/build/a2.pcm", "provides": [{"logical-name": "dup", "is-interface": true}], "requires": []}]}"#,
+			);
+			let dyndep_out = dir.join("lib.dd");
 
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dd_out.clone(),
-				module_inputs: vec![a1, a2],
-				module_file_flag: Some("-fmodule-file={}={}".to_owned()),
-				..Default::default()
-			})
-			.is_err()
-		);
-		assert!(!dd_out.exists(), "should not leave partial dd file on error");
+			assert!(
+				collate_modules(&CollateArgs {
+					dyndep_out: dyndep_out.clone(),
+					module_inputs: vec![a1, a2],
+					module_file_flag: Some(MODULE_FILE_FLAG.to_owned()),
+					..Default::default()
+				})
+				.is_err()
+			);
+			assert!(!dyndep_out.exists(), "should not leave partial dd file on error");
+		}
 
-		let _ = fs::remove_dir_all(&dir);
-	}
+		#[test]
+		fn rejects_cyclic_module_dependency() {
+			let dir = TempDir::new("collate_cycle");
+			let cycle_a = dir.write_file(
+				"cycle_a.json",
+				r#"{"rules": [{"primary-output": "/build/a.pcm", "provides": [{"logical-name": "A"}], "requires": [{"logical-name": "B"}]}]}"#,
+			);
+			let cycle_b = dir.write_file(
+				"cycle_b.json",
+				r#"{"rules": [{"primary-output": "/build/b.pcm", "provides": [{"logical-name": "B"}], "requires": [{"logical-name": "A"}]}]}"#,
+			);
+			assert!(
+				collate_modules(&CollateArgs {
+					dyndep_out: dir.join("cycle.dd"),
+					module_inputs: vec![cycle_a, cycle_b],
+					..Default::default()
+				})
+				.is_err()
+			);
+		}
 
-	#[test]
-	fn test_collate_rejects_malformed_scan_inputs() {
-		let dir = make_temp_dir("collate_invalid");
+		#[test]
+		fn rejects_invalid_module_file_flag_template() {
+			let dir = TempDir::new("collate_bad_flag");
+			let valid_input = dir.write_file("valid.json", r#"{"rules": [{"primary-output": "/build/main.o"}]}"#);
+			assert!(
+				collate_modules(&CollateArgs {
+					dyndep_out: dir.join("bad_flag.dd"),
+					cpp_inputs: vec![valid_input],
+					module_file_flag: Some("-fmodule-file={}".to_owned()),
+					..Default::default()
+				})
+				.is_err()
+			);
+		}
 
-		let missing_rules = dir.join("missing_rules.json");
-		fs::write(&missing_rules, "{}").unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("missing.dd"),
-				cpp_inputs: vec![missing_rules],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let valid_input = dir.join("valid.json");
-		fs::write(&valid_input, r#"{"rules": [{"primary-output": "/build/main.o"}]}"#).unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("bad_flag.dd"),
-				cpp_inputs: vec![valid_input],
-				module_file_flag: Some("-fmodule-file={}".to_owned()),
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let empty_primary = dir.join("empty_primary.json");
-		fs::write(&empty_primary, r#"{"rules": [{"primary-output": ""}]}"#).unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("empty_primary.dd"),
-				cpp_inputs: vec![empty_primary],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let header_unit = dir.join("header_unit.json");
-		fs::write(
-			&header_unit,
-			r#"{"rules": [{"primary-output": "/build/main.o", "requires": [{"logical-name": "vector", "lookup-method": "include-angle"}]}]}"#,
-		)
-		.unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("header_unit.dd"),
-				cpp_inputs: vec![header_unit],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let bad_lookup = dir.join("bad_lookup.json");
-		fs::write(
-			&bad_lookup,
-			r#"{"rules": [{"primary-output": "/build/main.o", "requires": [{"logical-name": "M", "lookup-method": "unknown"}]}]}"#,
-		)
-		.unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("bad_lookup.dd"),
-				cpp_inputs: vec![bad_lookup],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let cycle_a = dir.join("cycle_a.json");
-		let cycle_b = dir.join("cycle_b.json");
-		fs::write(
-			&cycle_a,
-			r#"{"rules": [{"primary-output": "/build/a.pcm", "provides": [{"logical-name": "A"}], "requires": [{"logical-name": "B"}]}]}"#,
-		)
-		.unwrap();
-		fs::write(
-			&cycle_b,
-			r#"{"rules": [{"primary-output": "/build/b.pcm", "provides": [{"logical-name": "B"}], "requires": [{"logical-name": "A"}]}]}"#,
-		)
-		.unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("cycle.dd"),
-				module_inputs: vec![cycle_a, cycle_b],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let cpp_provider = dir.join("part.json");
-		fs::write(
-			&cpp_provider,
-			r#"{"rules": [{"primary-output": "/build/part.cpp.o", "provides": [{"logical-name": "M:part", "is-interface": false}]}]}"#,
-		)
-		.unwrap();
-		assert!(
-			collate_modules(&CollateArgs {
-				dd_out: dir.join("cpp_provider.dd"),
-				cpp_inputs: vec![cpp_provider],
-				..Default::default()
-			})
-			.is_err()
-		);
-
-		let _ = fs::remove_dir_all(&dir);
+		#[test]
+		fn rejects_invalid_cpp_scan_inputs() {
+			let dir = TempDir::new("collate_invalid_scans");
+			let cases = [
+				("missing_rules", "{}"),
+				("empty_primary", r#"{"rules": [{"primary-output": ""}]}"#),
+				(
+					"header_unit",
+					r#"{"rules": [{"primary-output": "/build/main.o", "requires": [{"logical-name": "vector", "lookup-method": "include-angle"}]}]}"#,
+				),
+				(
+					"bad_lookup",
+					r#"{"rules": [{"primary-output": "/build/main.o", "requires": [{"logical-name": "M", "lookup-method": "unknown"}]}]}"#,
+				),
+				(
+					"cpp_provider",
+					r#"{"rules": [{"primary-output": "/build/part.cpp.o", "provides": [{"logical-name": "M:part", "is-interface": false}]}]}"#,
+				),
+			];
+			for (name, json) in cases {
+				let scan = dir.write_file(&format!("{name}.json"), json);
+				assert!(
+					collate_modules(&CollateArgs {
+						dyndep_out: dir.join(&format!("{name}.dd")),
+						cpp_inputs: vec![scan],
+						..Default::default()
+					})
+					.is_err(),
+					"expected collate_modules to reject case: {}",
+					name
+				);
+			}
+		}
 	}
 }

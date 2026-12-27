@@ -1520,432 +1520,106 @@ fn get_nasm_assembler<'a>(toolchain: &'a Toolchain, name: &str) -> Result<&'a dy
 }
 
 #[cfg(test)]
-struct TestCompiler {
-	target: &'static str,
-	pic: bool,
-}
-
-#[cfg(test)]
-impl Compiler for TestCompiler {
-	fn id(&self) -> String {
-		"clang".to_owned()
-	}
-	fn version(&self) -> String {
-		"17.0.0".to_owned()
-	}
-	fn target(&self) -> String {
-		self.target.to_owned()
-	}
-	fn cmd(&self) -> Vec<String> {
-		vec!["clang".to_owned()]
-	}
-	fn out_flag(&self) -> String {
-		"-o".to_owned()
-	}
-	fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
-		vec!["-MD".to_owned(), "-MF".to_owned(), dep_file.to_owned()]
-	}
-	fn c_std_flag(&self, std: &str) -> Result<String, String> {
-		match std {
-			"11" => Ok("-std=c11".to_owned()),
-			"17" => Ok("-std=c17".to_owned()),
-			"23" => Ok("-std=c23".to_owned()),
-			_ => Err(format!("C standard not supported by compiler: {std}")),
-		}
-	}
-	fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
-		match std {
-			"11" => Ok("-std=c++11".to_owned()),
-			"14" => Ok("-std=c++14".to_owned()),
-			"17" => Ok("-std=c++17".to_owned()),
-			"20" => Ok("-std=c++20".to_owned()),
-			"23" => Ok("-std=c++23".to_owned()),
-			_ => Err(format!("C++ standard not supported by compiler: {std}")),
-		}
-	}
-	fn position_independent_code_flag(&self) -> Option<String> {
-		self.pic.then(|| "-fPIC".to_owned())
-	}
-	fn position_independent_executable_flag(&self) -> Option<String> {
-		self.pic.then(|| "-fPIE".to_owned())
-	}
-	fn cpp_modules(&self) -> Option<CppModulesCapability> {
-		Some(CppModulesCapability {
-			scan_deps: crate::toolchain::compiler::ScanDeps::External {
-				driver_args: vec!["--format=p1689".to_owned()],
-				output_flag: "-o".to_owned(),
-			},
-			bmi_strategy: CppModuleBmiStrategy::Precompile {
-				precompile_flag: "--precompile".to_owned(),
-				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
-				module_file_flag: "-fmodule-file={}={}".to_owned(),
-				bmi_extension: ".pcm".to_owned(),
-			},
-		})
-	}
-}
-
-#[cfg(test)]
-impl ExeLinker for TestCompiler {
-	fn cmd(&self) -> Vec<String> {
-		vec!["clang".to_owned()]
-	}
-	fn position_independent_executable_flag(&self) -> Option<String> {
-		self.pic.then(|| "-pie".to_owned())
-	}
-}
-
-#[test]
-fn test_position_independent_code() {
+mod tests {
+	use super::*;
 	use crate::misc::{SourcePath, Sources};
-	use core::default::Default;
-	use std::path::PathBuf;
+	use std::sync::Weak;
 
-	struct TestAssembler {}
-	impl Assembler for TestAssembler {
+	struct TestCompiler {
+		target: &'static str,
+		pic: bool,
+	}
+
+	impl TestCompiler {
+		fn linux(pic: bool) -> Box<Self> {
+			Box::new(Self { target: "x86_64-unknown-linux-gnu", pic })
+		}
+	}
+
+	impl Compiler for TestCompiler {
 		fn id(&self) -> String {
-			"nasm".to_owned()
+			"clang".to_owned()
 		}
 		fn version(&self) -> String {
-			"2.16.0".to_owned()
+			"17.0.0".to_owned()
+		}
+		fn target(&self) -> String {
+			self.target.to_owned()
 		}
 		fn cmd(&self) -> Vec<String> {
-			vec!["nasm".to_owned()]
+			vec!["clang".to_owned()]
 		}
 		fn out_flag(&self) -> String {
 			"-o".to_owned()
 		}
 		fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
-			vec!["-MD".to_owned(), dep_file.to_owned()]
+			vec!["-MD".to_owned(), "-MF".to_owned(), dep_file.to_owned()]
 		}
-	}
-
-	let project = Arc::new_cyclic(|weak_parent| {
-		let add_lib = Arc::new(StaticLibrary {
-			parent_project: weak_parent.clone(),
-			name: "add".to_owned(),
-			sources: Sources {
-				cpp: vec![SourcePath { full: PathBuf::from("add.cpp"), name: "add.cpp".to_owned() }],
-				..Default::default()
-			},
-			link_public: Vec::new(),
-			link_private: Vec::new(),
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
-		});
-		let shared_lib = Arc::new(SharedLibrary {
-			parent_project: weak_parent.clone(),
-			name: "dynlib".to_owned(),
-			sources: Sources {
-				cpp: vec![SourcePath { full: PathBuf::from("dyn.cpp"), name: "dyn.cpp".to_owned() }],
-				..Default::default()
-			},
-			link_public: Vec::new(),
-			link_private: vec![LinkPtr::Static(add_lib.clone())],
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
-		});
-		Project {
-			info: Arc::new(crate::project::ProjectInfo { name: "test_project".to_owned(), path: PathBuf::from(".") }),
-			dependencies: Vec::new(),
-			executables: vec![Arc::new(Executable {
-				parent_project: weak_parent.clone(),
-				name: "main".to_owned(),
-				sources: Sources {
-					cpp: vec![SourcePath { full: PathBuf::from("main.cpp"), name: "main.cpp".to_owned() }],
-					..Default::default()
+		fn c_std_flag(&self, std: &str) -> Result<String, String> {
+			match std {
+				"11" => Ok("-std=c11".to_owned()),
+				"17" => Ok("-std=c17".to_owned()),
+				"23" => Ok("-std=c23".to_owned()),
+				_ => Err(format!("C standard not supported by compiler: {std}")),
+			}
+		}
+		fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
+			match std {
+				"11" => Ok("-std=c++11".to_owned()),
+				"14" => Ok("-std=c++14".to_owned()),
+				"17" => Ok("-std=c++17".to_owned()),
+				"20" => Ok("-std=c++20".to_owned()),
+				"23" => Ok("-std=c++23".to_owned()),
+				_ => Err(format!("C++ standard not supported by compiler: {std}")),
+			}
+		}
+		fn position_independent_code_flag(&self) -> Option<String> {
+			self.pic.then(|| "-fPIC".to_owned())
+		}
+		fn position_independent_executable_flag(&self) -> Option<String> {
+			self.pic.then(|| "-fPIE".to_owned())
+		}
+		fn cpp_modules(&self) -> Option<CppModulesCapability> {
+			Some(CppModulesCapability {
+				scan_deps: crate::toolchain::compiler::ScanDeps::External {
+					driver_args: vec!["--format=p1689".to_owned()],
+					output_flag: "-o".to_owned(),
 				},
-				links: vec![LinkPtr::Static(add_lib.clone()), LinkPtr::Shared(shared_lib.clone())],
-				include_dirs: Vec::new(),
-				defines: Vec::new(),
-				link_flags: Vec::new(),
-				generator_vars: None,
-				output_name: None,
-			})],
-			// List shared_lib before add_lib to verify on-demand link resolution without duplication.
-			link_targets: vec![LinkPtr::Shared(shared_lib), LinkPtr::Static(add_lib)],
+				bmi_strategy: CppModuleBmiStrategy::Precompile {
+					precompile_flag: "--precompile".to_owned(),
+					interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
+					module_file_flag: "-fmodule-file={}={}".to_owned(),
+					bmi_extension: ".pcm".to_owned(),
+				},
+			})
 		}
-	});
-	let linux_compiler = || Box::new(TestCompiler { target: "x86_64-unknown-linux-gnu", pic: true });
-	let toolchain = Toolchain {
-		msvc_platforms: vec!["x64".to_owned(), "Win32".to_owned(), "ARM64".to_owned()],
-		c_compiler: Some(linux_compiler()),
-		cpp_compiler: Some(linux_compiler()),
-		nasm_assembler: Some(Box::new(TestAssembler {})),
-		static_linker: Some(vec!["llvm-ar".to_owned()]),
-		shared_linker: Some(vec!["clang".to_owned(), "-shared".to_owned()]),
-		exe_linker: Some(linux_compiler()),
-		..Default::default()
-	};
-	let profile = Default::default();
-	let global_opts = GlobalOptions {
-		c_standard: Some("17".to_owned()),
-		cpp_standard: Some("17".to_owned()),
-		position_independent_code: Some(true),
-	};
-	let target_platform = TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu");
-	let generator_opts = GeneratorOpts {
-		build_dir: PathBuf::from("build"),
-		profile,
-		global_opts,
-		target_platform,
-		toolchain,
-		star_context: StarContext { c_compiler: None, cpp_compiler: None },
-	};
-	let mut state = NinjaGenerationState::default();
-	let result = Ninja::generate_inner(&project, &generator_opts, &mut state);
-
-	assert!(result.is_ok(), "{}", result.unwrap_err());
-
-	assert_eq!(state.build_lines.len(), 9);
-
-	let add_cpp_path = PathBuf::from(".").join("add.cpp").to_string_lossy().to_string();
-	let add_cpp_rules = state
-		.build_lines
-		.iter()
-		.filter(|x| x.inputs.first().unwrap().as_str() == add_cpp_path)
-		.collect::<Vec<_>>();
-	assert_eq!(add_cpp_rules.len(), 1);
-	assert_eq!(
-		add_cpp_rules[0]
-			.keyval_set
-			.get("FLAGS")
-			.unwrap()
-			.iter()
-			.filter(|x| *x == "-fPIC")
-			.count(),
-		1
-	);
-
-	let dyn_cpp_path = PathBuf::from(".").join("dyn.cpp").to_string_lossy().to_string();
-	let dyn_cpp_rules = state
-		.build_lines
-		.iter()
-		.filter(|x| x.inputs.first().unwrap().as_str() == dyn_cpp_path)
-		.collect::<Vec<_>>();
-	assert_eq!(dyn_cpp_rules.len(), 1);
-	assert_eq!(
-		dyn_cpp_rules[0]
-			.keyval_set
-			.get("FLAGS")
-			.unwrap()
-			.iter()
-			.filter(|x| *x == "-fPIC")
-			.count(),
-		1
-	);
-
-	let main_cpp_path = PathBuf::from(".").join("main.cpp").to_string_lossy().to_string();
-	let main_cpp_rules = state
-		.build_lines
-		.iter()
-		.filter(|x| x.inputs.first().unwrap().as_str() == main_cpp_path)
-		.collect::<Vec<_>>();
-	assert_eq!(main_cpp_rules.len(), 1);
-	assert_eq!(
-		main_cpp_rules[0]
-			.keyval_set
-			.get("FLAGS")
-			.unwrap()
-			.iter()
-			.filter(|x| *x == "-fPIE")
-			.count(),
-		1
-	);
-
-	let main_out_path = PathBuf::from("build")
-		.join("test_project")
-		.join("main")
-		.to_string_lossy()
-		.to_string();
-	let main_exe_rules = state
-		.build_lines
-		.iter()
-		.filter(|x| x.output_targets.first().unwrap().as_str() == main_out_path)
-		.collect::<Vec<_>>();
-	assert_eq!(main_exe_rules.len(), 1);
-	assert_eq!(
-		main_exe_rules[0]
-			.keyval_set
-			.get("LINK_FLAGS")
-			.unwrap()
-			.iter()
-			.filter(|x| *x == "-pie")
-			.count(),
-		1
-	);
-}
-
-#[test]
-fn test_ninja_path_escaping() {
-	assert_eq!(NinjaPath::new(r"C:\build dir\a$b.pcm").unwrap().escape(), r"C$:\build$ dir\a$$b.pcm");
-	assert!(NinjaPath::new("bad\npath").is_err());
-	assert!(NinjaPath::new("bad\rpath").is_err());
-	assert!(NinjaPath::new("bad|path").is_err());
-}
-
-#[test]
-fn test_ninja_build_formatting() {
-	let build = NinjaBuild {
-		inputs: vec![NinjaPath::new("in.cpp").unwrap()],
-		implicit_inputs: vec![NinjaPath::new("in.modmap").unwrap()],
-		order_only_inputs: vec![NinjaPath::new("target.dd").unwrap()],
-		output_targets: vec![NinjaPath::new("out.o").unwrap()],
-		implicit_outputs: vec![NinjaPath::new("out.gcm").unwrap()],
-		rule_name: "compile_cpp_object".to_owned(),
-		dyndep: Some(NinjaPath::new("target.dd").unwrap()),
-		..Default::default()
-	};
-	assert_eq!(
-		build.as_string(),
-		"build out.o | out.gcm: compile_cpp_object in.cpp | in.modmap || target.dd\n  dyndep = target.dd\n\n"
-	);
-
-	let empty_inputs_build = NinjaBuild {
-		order_only_inputs: vec![NinjaPath::new("target.dd").unwrap()],
-		output_targets: vec![NinjaPath::new("out.o").unwrap()],
-		rule_name: "compile_cpp_object".to_owned(),
-		..Default::default()
-	};
-	assert_eq!(empty_inputs_build.as_string(), "build out.o: compile_cpp_object || target.dd\n\n");
-
-	let obj_build = compile_obj_source(
-		NinjaPath::new(r"C:\src\a$b.cpp").unwrap(),
-		&SourceData {
-			includes: vec![PathBuf::from("my include dir")],
-			defines: Vec::new(),
-		},
-		NinjaPath::new(r"C:\build\a$b.o").unwrap(),
-		"compile_cpp_object".to_owned(),
-		vec!["-DFOO=a$b".to_owned()],
-	);
-	let obj_build_str = obj_build.as_string();
-	assert!(obj_build_str.contains("  FLAGS = -DFOO=a$$b\n"));
-	assert!(obj_build_str.contains(&format!("  INCLUDES = {}\n", quote_shell_arg("-Imy include dir"))));
-
-	let cpp_rule_str = compile_cpp_object(&TestCompiler { target: "x86_64-unknown-linux-gnu", pic: false }).as_string();
-	assert!(cpp_rule_str.contains("  depfile = $out.d\n"));
-}
-
-#[test]
-fn test_windows_shared_lib_implicit_import_lib() {
-	use crate::misc::{SourcePath, Sources};
-
-	let project = Arc::new_cyclic(|weak_parent| Project {
-		info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
-		dependencies: Vec::new(),
-		executables: Vec::new(),
-		link_targets: vec![LinkPtr::Shared(Arc::new(SharedLibrary {
-			parent_project: weak_parent.clone(),
-			name: "mylib".to_owned(),
-			sources: Sources {
-				cpp: vec![SourcePath {
-					full: PathBuf::from("mylib.cpp"),
-					name: "mylib.cpp".to_owned(),
-				}],
-				..Default::default()
-			},
-			link_public: Vec::new(),
-			link_private: Vec::new(),
-			include_dirs_public: Vec::new(),
-			include_dirs_private: Vec::new(),
-			defines_private: Vec::new(),
-			defines_public: Vec::new(),
-			link_flags_public: Vec::new(),
-			generator_vars: None,
-			output_name: None,
-		}))],
-	});
-
-	let generator_opts = GeneratorOpts {
-		build_dir: PathBuf::from("build"),
-		profile: Profile::default(),
-		global_opts: GlobalOptions {
-			c_standard: None,
-			cpp_standard: Some("23".to_owned()),
-			position_independent_code: None,
-		},
-		target_platform: TargetPlatform::from_target_triple("x86_64-pc-windows-msvc"),
-		toolchain: Toolchain {
-			cpp_compiler: Some(Box::new(TestCompiler { target: "x86_64-pc-windows-msvc", pic: false })),
-			shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
-			..Default::default()
-		},
-		star_context: StarContext { c_compiler: None, cpp_compiler: None },
-	};
-
-	let mut state = NinjaGenerationState::default();
-	Ninja::generate_inner(&project, &generator_opts, &mut state).unwrap();
-
-	// Non-module targets must not require scan_deps or emit module rules.
-	assert!(state.rules.scan_cpp_deps.is_none());
-	assert!(state.rules.collate_cpp_modules.is_none());
-
-	let shared_rule_str = state.rules.link_shared.as_ref().unwrap().as_string();
-	assert!(shared_rule_str.contains("-o $out"));
-
-	let link_build = state
-		.build_lines
-		.iter()
-		.find(|b| b.rule_name == "link_shared")
-		.expect("expected link_shared build line");
-	let dll_path = PathBuf::from("build").join("win_proj").join("mylib.dll");
-	let lib_path = PathBuf::from("build").join("win_proj").join("mylib.lib");
-	let link_build_str = link_build.as_string();
-	assert!(link_build_str.starts_with(&format!(
-		"build {} | {}: link_shared ",
-		dll_path.display(),
-		lib_path.display()
-	)));
-}
-
-#[test]
-fn test_quote_shell_and_rule_args() {
-	#[cfg(windows)]
-	{
-		assert_eq!(quote_shell_arg(r"C:\plain\path.json"), r"C:\plain\path.json");
-		assert_eq!(quote_shell_arg(r"C:\my dir\file.json"), r#""C:\my dir\file.json""#);
-		assert_eq!(quote_shell_arg(r"C:\my dir\"), r#""C:\my dir\\""#);
-		assert_eq!(quote_shell_arg(r#"a "b" c"#), r#""a \"b\" c""#);
-		assert_eq!(quote_rule_arg(r"C:\my $dir\tool.exe"), r#""C:\my $$dir\tool.exe""#);
 	}
-	#[cfg(not(windows))]
-	{
-		assert_eq!(quote_shell_arg("/tmp/my $dir/o'brien"), "'/tmp/my $dir/o'\\''brien'");
-		assert_eq!(quote_shell_arg("/tmp/plain/path.json"), "/tmp/plain/path.json");
-		assert_eq!(quote_rule_arg("/tmp/my $dir/tool"), "'/tmp/my $$dir/tool'");
+
+	impl ExeLinker for TestCompiler {
+		fn cmd(&self) -> Vec<String> {
+			vec!["clang".to_owned()]
+		}
+		fn position_independent_executable_flag(&self) -> Option<String> {
+			self.pic.then(|| "-pie".to_owned())
+		}
 	}
-	assert!(
-		link_static_lib(&["/my dir/$ar".to_owned(), "qc".to_owned()])
-			.as_string()
-			.contains(&format!("  command = {} qc ", quote_rule_arg("/my dir/$ar")))
-	);
-}
 
-#[test]
-fn test_cpp20_module_transitive_visibility_and_scan_deps_requirement() {
-	use crate::misc::{SourcePath, Sources};
+	fn src_path(name: &str) -> SourcePath {
+		SourcePath { full: PathBuf::from(name), name: name.to_owned() }
+	}
 
-	let project = Arc::new_cyclic(|weak_parent| {
-		let lib_a = Arc::new(StaticLibrary {
-			parent_project: weak_parent.clone(),
-			name: "lib_a".to_owned(),
-			sources: Sources {
-				cppm: vec![SourcePath { full: PathBuf::from("a.cppm"), name: "a.cppm".to_owned() }],
-				..Default::default()
-			},
+	fn static_lib(
+		parent: &Weak<Project>,
+		name: &str,
+		sources: Sources,
+		link_private: Vec<LinkPtr>,
+	) -> Arc<StaticLibrary> {
+		Arc::new(StaticLibrary {
+			parent_project: parent.clone(),
+			name: name.to_owned(),
+			sources,
 			link_public: Vec::new(),
-			link_private: Vec::new(),
+			link_private,
 			include_dirs_public: Vec::new(),
 			include_dirs_private: Vec::new(),
 			defines_private: Vec::new(),
@@ -1953,16 +1627,21 @@ fn test_cpp20_module_transitive_visibility_and_scan_deps_requirement() {
 			link_flags_public: Vec::new(),
 			generator_vars: None,
 			output_name: None,
-		});
-		let lib_b = Arc::new(StaticLibrary {
-			parent_project: weak_parent.clone(),
-			name: "lib_b".to_owned(),
-			sources: Sources {
-				cppm: vec![SourcePath { full: PathBuf::from("b.cppm"), name: "b.cppm".to_owned() }],
-				..Default::default()
-			},
+		})
+	}
+
+	fn shared_lib(
+		parent: &Weak<Project>,
+		name: &str,
+		sources: Sources,
+		link_private: Vec<LinkPtr>,
+	) -> Arc<SharedLibrary> {
+		Arc::new(SharedLibrary {
+			parent_project: parent.clone(),
+			name: name.to_owned(),
+			sources,
 			link_public: Vec::new(),
-			link_private: vec![LinkPtr::Static(lib_a.clone())],
+			link_private,
 			include_dirs_public: Vec::new(),
 			include_dirs_private: Vec::new(),
 			defines_private: Vec::new(),
@@ -1970,123 +1649,444 @@ fn test_cpp20_module_transitive_visibility_and_scan_deps_requirement() {
 			link_flags_public: Vec::new(),
 			generator_vars: None,
 			output_name: None,
-		});
-		let exe = Arc::new(Executable {
-			parent_project: weak_parent.clone(),
-			name: "app".to_owned(),
-			sources: Sources {
-				cpp: vec![SourcePath { full: PathBuf::from("main.cpp"), name: "main.cpp".to_owned() }],
-				..Default::default()
-			},
-			links: vec![LinkPtr::Static(lib_b.clone())],
+		})
+	}
+
+	fn executable(parent: &Weak<Project>, name: &str, sources: Sources, links: Vec<LinkPtr>) -> Arc<Executable> {
+		Arc::new(Executable {
+			parent_project: parent.clone(),
+			name: name.to_owned(),
+			sources,
+			links,
 			include_dirs: Vec::new(),
 			defines: Vec::new(),
 			link_flags: Vec::new(),
 			generator_vars: None,
 			output_name: None,
-		});
-		Project {
-			info: Arc::new(crate::project::ProjectInfo { name: "mod_proj".to_owned(), path: PathBuf::from(".") }),
-			dependencies: Vec::new(),
-			executables: vec![exe],
-			link_targets: vec![LinkPtr::Static(lib_a), LinkPtr::Static(lib_b)],
-		}
-	});
-
-	let linux_compiler = || Box::new(TestCompiler { target: "x86_64-unknown-linux-gnu", pic: true });
-
-	let missing_opts = GeneratorOpts {
-		build_dir: PathBuf::from("build"),
-		profile: Profile::default(),
-		global_opts: GlobalOptions {
-			c_standard: None,
-			cpp_standard: Some("23".to_owned()),
-			position_independent_code: None,
-		},
-		target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
-		toolchain: Toolchain {
-			cpp_compiler: Some(linux_compiler()),
-			static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
-			exe_linker: Some(linux_compiler()),
-			scan_deps: None,
-			..Default::default()
-		},
-		star_context: StarContext { c_compiler: None, cpp_compiler: None },
-	};
-	assert!(Ninja::generate_inner(&project, &missing_opts, &mut NinjaGenerationState::default()).is_err());
-
-	let ok_opts = GeneratorOpts {
-		toolchain: Toolchain {
-			cpp_compiler: Some(linux_compiler()),
-			static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
-			exe_linker: Some(linux_compiler()),
-			scan_deps: Some(vec!["clang-scan-deps".to_owned()]),
-			..Default::default()
-		},
-		..missing_opts
-	};
-	let mut state = NinjaGenerationState::default();
-	Ninja::generate_inner(&project, &ok_opts, &mut state).unwrap();
-
-	let scan_rule = state.rules.scan_cpp_deps.as_ref().unwrap();
-	assert_eq!(scan_rule.depfile.as_deref(), Some("$out.d"));
-	assert!(!scan_rule.command.iter().any(|arg| arg == ">"));
-
-	let collate_rule = state.rules.collate_cpp_modules.as_ref().unwrap();
-	assert_eq!(collate_rule.restat.as_deref(), Some("1"));
-
-	let bmi_obj_rule = state.rules.compile_cpp_bmi_object.as_ref().unwrap();
-	assert!(bmi_obj_rule.depfile.is_none());
-
-	// Verify relative build_dir .pcm -> .o connects directly to the .pcm output without preprocessor/depfile flags.
-	let pcm_build = state
-		.build_lines
-		.iter()
-		.find(|b| b.rule_name == PRECOMPILE_CPP_MOD_RULE_NAME && b.output_targets[0].as_str().ends_with("a.cppm.pcm"))
-		.expect("expected a.cppm.pcm build line");
-	let bmi_obj_build = state
-		.build_lines
-		.iter()
-		.find(|b| {
-			b.rule_name == COMPILE_CPP_BMI_OBJECT_RULE_NAME && b.output_targets[0].as_str().ends_with("a.cppm.pcm.o")
 		})
-		.expect("expected a.cppm.pcm.o BMI object build line");
-	assert_eq!(bmi_obj_build.inputs, pcm_build.output_targets);
-	assert!(!bmi_obj_build.keyval_set.contains_key("DEFINES"));
-	assert!(!bmi_obj_build.keyval_set.contains_key("INCLUDES"));
+	}
 
-	let expected_app_dd = PathBuf::from("build")
-		.join("mod_proj")
-		.join("app.dir")
-		.join("app.dd")
-		.to_string_lossy()
-		.into_owned();
-	let app_collate = state
-		.build_lines
-		.iter()
-		.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str() == expected_app_dd)
-		.expect("expected app.dir/app.dd collate rule");
-	let module_in = app_collate.keyval_set.get("MODULE_IN").unwrap();
-	let cpp_in = app_collate.keyval_set.get("CPP_IN").unwrap();
-	assert!(module_in.is_empty(), "MODULE_IN={:?}", module_in);
-	assert!(cpp_in.iter().any(|s| s.ends_with("main.cpp.json")), "CPP_IN={:?}", cpp_in);
-	let lib_a_collate = state
-		.build_lines
-		.iter()
-		.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str().ends_with("lib_a.dd"))
-		.expect("expected lib_a.dd collate rule");
-	assert!(
-		lib_a_collate
-			.keyval_set
-			.get("MODULE_IN")
-			.unwrap()
+	#[test]
+	fn test_position_independent_code() {
+		struct TestAssembler {}
+		impl Assembler for TestAssembler {
+			fn id(&self) -> String {
+				"nasm".to_owned()
+			}
+			fn version(&self) -> String {
+				"2.16.0".to_owned()
+			}
+			fn cmd(&self) -> Vec<String> {
+				vec!["nasm".to_owned()]
+			}
+			fn out_flag(&self) -> String {
+				"-o".to_owned()
+			}
+			fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
+				vec!["-MD".to_owned(), dep_file.to_owned()]
+			}
+		}
+
+		let project = Arc::new_cyclic(|weak_parent| {
+			let add_lib = static_lib(
+				weak_parent,
+				"add",
+				Sources { cpp: vec![src_path("add.cpp")], ..Default::default() },
+				Vec::new(),
+			);
+			let shared = shared_lib(
+				weak_parent,
+				"dynlib",
+				Sources { cpp: vec![src_path("dyn.cpp")], ..Default::default() },
+				vec![LinkPtr::Static(add_lib.clone())],
+			);
+			Project {
+				info: Arc::new(crate::project::ProjectInfo {
+					name: "test_project".to_owned(),
+					path: PathBuf::from("."),
+				}),
+				dependencies: Vec::new(),
+				executables: vec![executable(
+					weak_parent,
+					"main",
+					Sources { cpp: vec![src_path("main.cpp")], ..Default::default() },
+					vec![LinkPtr::Static(add_lib.clone()), LinkPtr::Shared(shared.clone())],
+				)],
+				// List shared before add_lib to verify on-demand link resolution without duplication.
+				link_targets: vec![LinkPtr::Shared(shared), LinkPtr::Static(add_lib)],
+			}
+		});
+		let toolchain = Toolchain {
+			msvc_platforms: vec!["x64".to_owned(), "Win32".to_owned(), "ARM64".to_owned()],
+			c_compiler: Some(TestCompiler::linux(true)),
+			cpp_compiler: Some(TestCompiler::linux(true)),
+			nasm_assembler: Some(Box::new(TestAssembler {})),
+			static_linker: Some(vec!["llvm-ar".to_owned()]),
+			shared_linker: Some(vec!["clang".to_owned(), "-shared".to_owned()]),
+			exe_linker: Some(TestCompiler::linux(true)),
+			..Default::default()
+		};
+		let generator_opts = GeneratorOpts {
+			build_dir: PathBuf::from("build"),
+			profile: Profile::default(),
+			global_opts: GlobalOptions {
+				c_standard: Some("17".to_owned()),
+				cpp_standard: Some("17".to_owned()),
+				position_independent_code: Some(true),
+			},
+			target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
+			toolchain,
+			star_context: StarContext { c_compiler: None, cpp_compiler: None },
+		};
+		let mut state = NinjaGenerationState::default();
+		let result = Ninja::generate_inner(&project, &generator_opts, &mut state);
+
+		assert!(result.is_ok(), "{}", result.unwrap_err());
+		assert_eq!(state.build_lines.len(), 9);
+
+		let add_cpp_path = PathBuf::from(".").join("add.cpp").to_string_lossy().to_string();
+		let add_cpp_rules = state
+			.build_lines
 			.iter()
-			.any(|s| s.ends_with("a.cppm.json"))
-	);
-	assert!(lib_a_collate.keyval_set.get("CPP_IN").unwrap().is_empty());
-	let deps = app_collate.keyval_set.get("DEPS").unwrap();
-	let trans_deps = app_collate.keyval_set.get("TRANSITIVE_DEPS").unwrap();
-	assert!(deps.iter().any(|s| s.ends_with("b.cppm.json")), "DEPS={:?}", deps);
-	assert!(!deps.iter().any(|s| s.ends_with("a.cppm.json")), "DEPS={:?}", deps);
-	assert!(trans_deps.iter().any(|s| s.ends_with("a.cppm.json")), "TRANSITIVE_DEPS={:?}", trans_deps);
+			.filter(|x| x.inputs.first().unwrap().as_str() == add_cpp_path)
+			.collect::<Vec<_>>();
+		assert_eq!(add_cpp_rules.len(), 1);
+		assert_eq!(
+			add_cpp_rules[0]
+				.keyval_set
+				.get("FLAGS")
+				.unwrap()
+				.iter()
+				.filter(|x| *x == "-fPIC")
+				.count(),
+			1
+		);
+
+		let dyn_cpp_path = PathBuf::from(".").join("dyn.cpp").to_string_lossy().to_string();
+		let dyn_cpp_rules = state
+			.build_lines
+			.iter()
+			.filter(|x| x.inputs.first().unwrap().as_str() == dyn_cpp_path)
+			.collect::<Vec<_>>();
+		assert_eq!(dyn_cpp_rules.len(), 1);
+		assert_eq!(
+			dyn_cpp_rules[0]
+				.keyval_set
+				.get("FLAGS")
+				.unwrap()
+				.iter()
+				.filter(|x| *x == "-fPIC")
+				.count(),
+			1
+		);
+
+		let main_cpp_path = PathBuf::from(".").join("main.cpp").to_string_lossy().to_string();
+		let main_cpp_rules = state
+			.build_lines
+			.iter()
+			.filter(|x| x.inputs.first().unwrap().as_str() == main_cpp_path)
+			.collect::<Vec<_>>();
+		assert_eq!(main_cpp_rules.len(), 1);
+		assert_eq!(
+			main_cpp_rules[0]
+				.keyval_set
+				.get("FLAGS")
+				.unwrap()
+				.iter()
+				.filter(|x| *x == "-fPIE")
+				.count(),
+			1
+		);
+
+		let main_out_path = PathBuf::from("build")
+			.join("test_project")
+			.join("main")
+			.to_string_lossy()
+			.to_string();
+		let main_exe_rules = state
+			.build_lines
+			.iter()
+			.filter(|x| x.output_targets.first().unwrap().as_str() == main_out_path)
+			.collect::<Vec<_>>();
+		assert_eq!(main_exe_rules.len(), 1);
+		assert_eq!(
+			main_exe_rules[0]
+				.keyval_set
+				.get("LINK_FLAGS")
+				.unwrap()
+				.iter()
+				.filter(|x| *x == "-pie")
+				.count(),
+			1
+		);
+	}
+
+	#[test]
+	fn test_ninja_path_escaping() {
+		assert_eq!(NinjaPath::new(r"C:\build dir\a$b.pcm").unwrap().escape(), r"C$:\build$ dir\a$$b.pcm");
+		assert!(NinjaPath::new("bad\npath").is_err());
+		assert!(NinjaPath::new("bad\rpath").is_err());
+		assert!(NinjaPath::new("bad|path").is_err());
+	}
+
+	#[test]
+	fn test_ninja_build_formatting() {
+		let build = NinjaBuild {
+			inputs: vec![NinjaPath::new("in.cpp").unwrap()],
+			implicit_inputs: vec![NinjaPath::new("in.modmap").unwrap()],
+			order_only_inputs: vec![NinjaPath::new("target.dd").unwrap()],
+			output_targets: vec![NinjaPath::new("out.o").unwrap()],
+			implicit_outputs: vec![NinjaPath::new("out.gcm").unwrap()],
+			rule_name: "compile_cpp_object".to_owned(),
+			dyndep: Some(NinjaPath::new("target.dd").unwrap()),
+			..Default::default()
+		};
+		assert_eq!(
+			build.as_string(),
+			"build out.o | out.gcm: compile_cpp_object in.cpp | in.modmap || target.dd\n  dyndep = target.dd\n\n"
+		);
+
+		let empty_inputs_build = NinjaBuild {
+			order_only_inputs: vec![NinjaPath::new("target.dd").unwrap()],
+			output_targets: vec![NinjaPath::new("out.o").unwrap()],
+			rule_name: "compile_cpp_object".to_owned(),
+			..Default::default()
+		};
+		assert_eq!(empty_inputs_build.as_string(), "build out.o: compile_cpp_object || target.dd\n\n");
+
+		let obj_build = compile_obj_source(
+			NinjaPath::new(r"C:\src\a$b.cpp").unwrap(),
+			&SourceData {
+				includes: vec![PathBuf::from("my include dir")],
+				defines: Vec::new(),
+			},
+			NinjaPath::new(r"C:\build\a$b.o").unwrap(),
+			"compile_cpp_object".to_owned(),
+			vec!["-DFOO=a$b".to_owned()],
+		);
+		let obj_build_str = obj_build.as_string();
+		assert!(obj_build_str.contains("  FLAGS = -DFOO=a$$b\n"));
+		assert!(obj_build_str.contains(&format!("  INCLUDES = {}\n", quote_shell_arg("-Imy include dir"))));
+
+		let cpp_rule_str = compile_cpp_object(TestCompiler::linux(false).as_ref()).as_string();
+		assert!(cpp_rule_str.contains("  depfile = $out.d\n"));
+	}
+
+	#[test]
+	fn test_windows_shared_lib_implicit_import_lib() {
+		let project = Arc::new_cyclic(|weak_parent| Project {
+			info: Arc::new(crate::project::ProjectInfo { name: "win_proj".to_owned(), path: PathBuf::from(".") }),
+			dependencies: Vec::new(),
+			executables: Vec::new(),
+			link_targets: vec![LinkPtr::Shared(shared_lib(
+				weak_parent,
+				"mylib",
+				Sources { cpp: vec![src_path("mylib.cpp")], ..Default::default() },
+				Vec::new(),
+			))],
+		});
+
+		let generator_opts = GeneratorOpts {
+			build_dir: PathBuf::from("build"),
+			profile: Profile::default(),
+			global_opts: GlobalOptions {
+				c_standard: None,
+				cpp_standard: Some("23".to_owned()),
+				position_independent_code: None,
+			},
+			target_platform: TargetPlatform::from_target_triple("x86_64-pc-windows-msvc"),
+			toolchain: Toolchain {
+				cpp_compiler: Some(Box::new(TestCompiler { target: "x86_64-pc-windows-msvc", pic: false })),
+				shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
+				..Default::default()
+			},
+			star_context: StarContext { c_compiler: None, cpp_compiler: None },
+		};
+
+		let mut state = NinjaGenerationState::default();
+		Ninja::generate_inner(&project, &generator_opts, &mut state).unwrap();
+
+		// Non-module targets must not require scan_deps or emit module rules.
+		assert!(state.rules.scan_cpp_deps.is_none());
+		assert!(state.rules.collate_cpp_modules.is_none());
+
+		let shared_rule_str = state.rules.link_shared.as_ref().unwrap().as_string();
+		assert!(shared_rule_str.contains("-o $out"));
+
+		let link_build = state
+			.build_lines
+			.iter()
+			.find(|b| b.rule_name == "link_shared")
+			.expect("expected link_shared build line");
+		let dll_path = PathBuf::from("build").join("win_proj").join("mylib.dll");
+		let lib_path = PathBuf::from("build").join("win_proj").join("mylib.lib");
+		let link_build_str = link_build.as_string();
+		assert!(link_build_str.starts_with(&format!(
+			"build {} | {}: link_shared ",
+			dll_path.display(),
+			lib_path.display()
+		)));
+	}
+
+	#[test]
+	fn test_quote_shell_and_rule_args() {
+		#[cfg(windows)]
+		{
+			assert_eq!(quote_shell_arg(r"C:\plain\path.json"), r"C:\plain\path.json");
+			assert_eq!(quote_shell_arg(r"C:\my dir\file.json"), r#""C:\my dir\file.json""#);
+			assert_eq!(quote_shell_arg(r"C:\my dir\"), r#""C:\my dir\\""#);
+			assert_eq!(quote_shell_arg(r#"a "b" c"#), r#""a \"b\" c""#);
+			assert_eq!(quote_rule_arg(r"C:\my $dir\tool.exe"), r#""C:\my $$dir\tool.exe""#);
+		}
+		#[cfg(not(windows))]
+		{
+			assert_eq!(quote_shell_arg("/tmp/my $dir/o'brien"), "'/tmp/my $dir/o'\\''brien'");
+			assert_eq!(quote_shell_arg("/tmp/plain/path.json"), "/tmp/plain/path.json");
+			assert_eq!(quote_rule_arg("/tmp/my $dir/tool"), "'/tmp/my $$dir/tool'");
+		}
+		assert!(
+			link_static_lib(&["/my dir/$ar".to_owned(), "qc".to_owned()])
+				.as_string()
+				.contains(&format!("  command = {} qc ", quote_rule_arg("/my dir/$ar")))
+		);
+	}
+
+	mod cpp_modules {
+		use super::*;
+
+		fn generate_module_chain(scan_deps: Option<Vec<String>>) -> Result<NinjaGenerationState, String> {
+			let project = Arc::new_cyclic(|weak_parent| {
+				let lib_a = static_lib(
+					weak_parent,
+					"lib_a",
+					Sources { cppm: vec![src_path("a.cppm")], ..Default::default() },
+					Vec::new(),
+				);
+				let lib_b = static_lib(
+					weak_parent,
+					"lib_b",
+					Sources { cppm: vec![src_path("b.cppm")], ..Default::default() },
+					vec![LinkPtr::Static(lib_a.clone())],
+				);
+				let exe = executable(
+					weak_parent,
+					"app",
+					Sources { cpp: vec![src_path("main.cpp")], ..Default::default() },
+					vec![LinkPtr::Static(lib_b.clone())],
+				);
+				Project {
+					info: Arc::new(crate::project::ProjectInfo {
+						name: "mod_proj".to_owned(),
+						path: PathBuf::from("."),
+					}),
+					dependencies: Vec::new(),
+					executables: vec![exe],
+					link_targets: vec![LinkPtr::Static(lib_a), LinkPtr::Static(lib_b)],
+				}
+			});
+			let opts = GeneratorOpts {
+				build_dir: PathBuf::from("build"),
+				profile: Profile::default(),
+				global_opts: GlobalOptions {
+					c_standard: None,
+					cpp_standard: Some("23".to_owned()),
+					position_independent_code: None,
+				},
+				target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
+				toolchain: Toolchain {
+					cpp_compiler: Some(TestCompiler::linux(true)),
+					static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
+					exe_linker: Some(TestCompiler::linux(true)),
+					scan_deps,
+					..Default::default()
+				},
+				star_context: StarContext { c_compiler: None, cpp_compiler: None },
+			};
+			let mut state = NinjaGenerationState::default();
+			Ninja::generate_inner(&project, &opts, &mut state)?;
+			Ok(state)
+		}
+
+		#[test]
+		fn requires_scan_deps_in_toolchain() {
+			assert!(generate_module_chain(None).is_err());
+		}
+
+		#[test]
+		fn emits_module_rules_and_bmi_compile_chain() {
+			let state = generate_module_chain(Some(vec!["clang-scan-deps".to_owned()])).unwrap();
+
+			let scan_rule = state.rules.scan_cpp_deps.as_ref().unwrap();
+			assert_eq!(scan_rule.depfile.as_deref(), Some("$out.d"));
+			assert!(!scan_rule.command.iter().any(|arg| arg == ">"));
+
+			let collate_rule = state.rules.collate_cpp_modules.as_ref().unwrap();
+			assert_eq!(collate_rule.restat.as_deref(), Some("1"));
+
+			let bmi_obj_rule = state.rules.compile_cpp_bmi_object.as_ref().unwrap();
+			assert!(bmi_obj_rule.depfile.is_none());
+
+			// Verify relative build_dir .pcm -> .o connects directly to the .pcm output without preprocessor/depfile flags.
+			let pcm_build = state
+				.build_lines
+				.iter()
+				.find(|b| {
+					b.rule_name == PRECOMPILE_CPP_MOD_RULE_NAME && b.output_targets[0].as_str().ends_with("a.cppm.pcm")
+				})
+				.expect("expected a.cppm.pcm build line");
+			let bmi_obj_build = state
+				.build_lines
+				.iter()
+				.find(|b| {
+					b.rule_name == COMPILE_CPP_BMI_OBJECT_RULE_NAME
+						&& b.output_targets[0].as_str().ends_with("a.cppm.pcm.o")
+				})
+				.expect("expected a.cppm.pcm.o BMI object build line");
+			assert_eq!(bmi_obj_build.inputs, pcm_build.output_targets);
+			assert!(!bmi_obj_build.keyval_set.contains_key("DEFINES"));
+			assert!(!bmi_obj_build.keyval_set.contains_key("INCLUDES"));
+		}
+
+		#[test]
+		fn wires_collate_inputs_and_transitive_deps() {
+			let state = generate_module_chain(Some(vec!["clang-scan-deps".to_owned()])).unwrap();
+
+			let expected_app_dd = PathBuf::from("build")
+				.join("mod_proj")
+				.join("app.dir")
+				.join("app.dd")
+				.to_string_lossy()
+				.into_owned();
+			let app_collate = state
+				.build_lines
+				.iter()
+				.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str() == expected_app_dd)
+				.expect("expected app.dir/app.dd collate rule");
+			let module_in = app_collate.keyval_set.get("MODULE_IN").unwrap();
+			let cpp_in = app_collate.keyval_set.get("CPP_IN").unwrap();
+			assert!(module_in.is_empty(), "MODULE_IN={:?}", module_in);
+			assert!(cpp_in.iter().any(|s| s.ends_with("main.cpp.json")), "CPP_IN={:?}", cpp_in);
+
+			let lib_a_collate = state
+				.build_lines
+				.iter()
+				.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str().ends_with("lib_a.dd"))
+				.expect("expected lib_a.dd collate rule");
+			assert!(
+				lib_a_collate
+					.keyval_set
+					.get("MODULE_IN")
+					.unwrap()
+					.iter()
+					.any(|s| s.ends_with("a.cppm.json"))
+			);
+			assert!(lib_a_collate.keyval_set.get("CPP_IN").unwrap().is_empty());
+
+			let deps = app_collate.keyval_set.get("DEPS").unwrap();
+			let trans_deps = app_collate.keyval_set.get("TRANSITIVE_DEPS").unwrap();
+			assert!(deps.iter().any(|s| s.ends_with("b.cppm.json")), "DEPS={:?}", deps);
+			assert!(!deps.iter().any(|s| s.ends_with("a.cppm.json")), "DEPS={:?}", deps);
+			assert!(trans_deps.iter().any(|s| s.ends_with("a.cppm.json")), "TRANSITIVE_DEPS={:?}", trans_deps);
+		}
+	}
 }
