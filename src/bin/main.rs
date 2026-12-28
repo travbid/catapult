@@ -134,6 +134,8 @@ fn build_cli() -> Command {
 						.num_args(1)
 						.allow_hyphen_values(true),
 				)
+				.arg(Arg::new("gcm-cache-dir").long("gcm-cache-dir").num_args(1))
+				.group(clap::ArgGroup::new("bmi-strategy").args(["module-file-flag", "gcm-cache-dir"]))
 				.arg(Arg::new("module-in").long("module-in").num_args(1..))
 				.arg(Arg::new("cpp-in").long("cpp-in").num_args(1..))
 				.group(

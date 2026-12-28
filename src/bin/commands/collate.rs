@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::ArgMatches;
 
-use catapult::cpp_modules::{CollateArgs, collate_modules};
+use catapult::cpp_modules::{CollateArgs, CollateBmiMode, collate_modules};
 
 pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 	let dyndep_out = PathBuf::from(matches.get_one::<String>("dyndep-file").unwrap());
@@ -30,7 +30,12 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 		.flatten()
 		.map(PathBuf::from)
 		.collect();
-	let module_file_flag = matches.get_one::<String>("module-file-flag").cloned();
+	let bmi_mode = match (matches.get_one::<String>("module-file-flag"), matches.get_one::<String>("gcm-cache-dir")) {
+		(Some(flag), None) => Some(CollateBmiMode::ModuleFileFlag(flag.clone())),
+		(None, Some(dir)) => Some(CollateBmiMode::GcmCacheDir(PathBuf::from(dir))),
+		(None, None) => None,
+		(Some(_), Some(_)) => unreachable!("bmi-strategy ArgGroup enforces mutual exclusion"),
+	};
 
 	let args = CollateArgs {
 		dyndep_out,
@@ -38,7 +43,7 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 		cpp_inputs,
 		deps,
 		transitive_deps,
-		module_file_flag,
+		bmi_mode,
 	};
 
 	if let Err(err) = collate_modules(&args) {
