@@ -1,4 +1,10 @@
-use super::{Compiler, CppModulesCapability, ExeLinker};
+use super::{
+	Compiler, //
+	CppModuleBmiStrategy,
+	CppModulesCapability,
+	ExeLinker,
+	ScanDeps,
+};
 
 pub(crate) struct Gcc {
 	pub(super) cmd: Vec<String>,
@@ -60,7 +66,31 @@ impl Compiler for Gcc {
 	}
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
-		None
+		// GCC 14 added P1689 scanning (-fdeps-format=p1689r5) with -fmodules-ts; GCC 15 added -fmodules.
+		let modules_flag = match self
+			.version
+			.split(['.', '-'])
+			.next()
+			.and_then(|s| s.parse::<u32>().ok())
+		{
+			Some(..=13) => return None,
+			Some(14) => "-fmodules-ts",
+			Some(_) | None => "-fmodules",
+		};
+		Some(CppModulesCapability {
+			scan_deps: ScanDeps::Integrated {
+				args: vec!["-M".to_owned(), "-fdeps-format=p1689r5".to_owned()],
+				depfile_flag: "-MF".to_owned(),
+				output_arg: "-fdeps-file=".to_owned(),
+				target_arg: "-fdeps-target=".to_owned(),
+			},
+			modules_flags: vec![modules_flag.to_owned()],
+			bmi_strategy: CppModuleBmiStrategy::CompilerCache {
+				// Suppresses GCC's GNU Make `.c++-module` and `.PHONY` depfile rules that Ninja's `deps = gcc` rejects.
+				compile_flags: vec!["-Mno-modules".to_owned()],
+				cache_dir_name: "gcm.cache".to_owned(),
+			},
+		})
 	}
 }
 

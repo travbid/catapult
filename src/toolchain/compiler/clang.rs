@@ -78,6 +78,7 @@ impl Compiler for Clang {
 				driver_args: vec!["--format=p1689".to_owned()],
 				output_flag: "-o".to_owned(),
 			},
+			modules_flags: Vec::new(),
 			bmi_strategy: CppModuleBmiStrategy::Precompile {
 				precompile_flag: "--precompile".to_owned(),
 				interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],

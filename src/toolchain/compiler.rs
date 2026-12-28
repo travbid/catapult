@@ -17,19 +17,30 @@ pub(crate) enum ScanDeps {
 		driver_args: Vec<String>,
 		output_flag: String,
 	},
+	Integrated {
+		args: Vec<String>,
+		depfile_flag: String,
+		output_arg: String,
+		target_arg: String,
+	},
 }
 
 pub struct CppModulesCapability {
 	pub(crate) scan_deps: ScanDeps,
-	pub bmi_strategy: CppModuleBmiStrategy,
+	pub(crate) modules_flags: Vec<String>,
+	pub(crate) bmi_strategy: CppModuleBmiStrategy,
 }
 
-pub enum CppModuleBmiStrategy {
+pub(crate) enum CppModuleBmiStrategy {
 	Precompile {
 		precompile_flag: String,
 		interface_lang_flags: Vec<String>,
 		module_file_flag: String,
 		bmi_extension: String,
+	},
+	CompilerCache {
+		compile_flags: Vec<String>,
+		cache_dir_name: String,
 	},
 }
 
