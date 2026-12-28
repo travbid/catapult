@@ -85,10 +85,11 @@ impl Compiler for Gcc {
 				target_arg: "-fdeps-target=".to_owned(),
 			},
 			modules_flags: vec![modules_flag.to_owned()],
-			bmi_strategy: CppModuleBmiStrategy::CompilerCache {
+			bmi_strategy: CppModuleBmiStrategy::ModuleMapper {
 				// Suppresses GCC's GNU Make `.c++-module` and `.PHONY` depfile rules that Ninja's `deps = gcc` rejects.
 				compile_flags: vec!["-Mno-modules".to_owned()],
-				cache_dir_name: "gcm.cache".to_owned(),
+				mapper_flag: "-fmodule-mapper=".to_owned(),
+				bmi_extension: ".gcm".to_owned(),
 			},
 		})
 	}

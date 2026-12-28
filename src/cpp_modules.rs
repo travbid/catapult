@@ -12,17 +12,18 @@ use crate::{generator::ninja::NinjaPath, misc::index_map::IndexMap};
 #[derive(Debug)]
 pub enum CollateBmiMode {
 	ModuleFileFlag(String),
+	ModuleMapperExt(String),
 	GcmCacheDir(PathBuf),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CollateArgs {
 	pub dyndep_out: PathBuf,
 	pub module_inputs: Vec<PathBuf>,
 	pub cpp_inputs: Vec<PathBuf>,
 	pub deps: Vec<PathBuf>,
 	pub transitive_deps: Vec<PathBuf>,
-	pub bmi_mode: Option<CollateBmiMode>,
+	pub bmi_mode: CollateBmiMode,
 }
 
 #[derive(Deserialize)]
@@ -56,12 +57,14 @@ struct ScanProvide {
 
 struct InputRuleInfo {
 	primary_output: String,
+	provides: Vec<String>,
 	implicit_outputs: Vec<String>,
 	direct_requires: Vec<String>,
 }
 
 struct ResolvedRule<'a> {
 	primary_output: &'a str,
+	provides: &'a [String],
 	implicit_outputs: &'a [String],
 	resolved: Vec<(&'a str, &'a str)>,
 }
@@ -80,21 +83,32 @@ fn escape_rsp_arg(arg: &str) -> String {
 }
 
 pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
-	let (module_file_flag_parts, gcm_cache_dir) = match &args.bmi_mode {
-		Some(CollateBmiMode::ModuleFileFlag(template)) => {
+	enum ParsedBmiMode<'a> {
+		ModuleFileFlag(&'a str, &'a str, &'a str),
+		ModuleMapperExt(&'a str),
+		GcmCacheDir(&'a Path),
+	}
+
+	let bmi_mode = match &args.bmi_mode {
+		CollateBmiMode::ModuleFileFlag(template) => {
 			let parts: Vec<&str> = template.split("{}").collect();
 			if parts.len() != 3 {
 				return Err(format!("Module file flag must contain exactly two '{{}}' placeholders: {}", template));
 			}
-			(Some((parts[0], parts[1], parts[2])), None)
+			ParsedBmiMode::ModuleFileFlag(parts[0], parts[1], parts[2])
 		}
-		Some(CollateBmiMode::GcmCacheDir(dir)) => (None, Some(dir.as_path())),
-		None => (None, None),
+		CollateBmiMode::ModuleMapperExt(ext) => {
+			if ext.is_empty() || ext.contains(['\n', '\r', '|']) {
+				return Err(format!("Invalid module mapper extension: {ext:?}"));
+			}
+			ParsedBmiMode::ModuleMapperExt(ext.as_str())
+		}
+		CollateBmiMode::GcmCacheDir(dir) => ParsedBmiMode::GcmCacheDir(dir.as_path()),
 	};
 
 	// Both maps associate a module's logical name with its producer rule's primary output path.
 	// In Clang precompile mode, that path is the precompiled .pcm file.
-	// In GCC compiler-cache mode, that path is the .o object file that also writes the .gcm output.
+	// In GCC module-mapper and compiler-cache modes, that path is the .o object file that also writes the .gcm output.
 	let mut direct_providers = IndexMap::<String, String>::new();
 	let mut all_providers = IndexMap::<String, String>::new();
 	let mut module_requires = IndexMap::<String, Vec<String>>::new();
@@ -120,8 +134,22 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 		let scan = read_scan_deps_json(input_path)?;
 		for rule in scan.rules {
 			register_rule_providers(&rule, Some(&mut direct_providers), &mut all_providers, &mut module_requires)?;
-			let implicit_outputs = match gcm_cache_dir {
-				Some(gcm_dir) => rule
+			let provides: Vec<String> = rule.provides.iter().map(|p| p.logical_name.clone()).collect();
+			let implicit_outputs = match bmi_mode {
+				ParsedBmiMode::ModuleMapperExt(ext) => {
+					if provides.len() > 1 {
+						return Err(format!(
+							"A single module unit cannot provide multiple modules: {}",
+							rule.primary_output
+						));
+					}
+					if provides.is_empty() {
+						Vec::new()
+					} else {
+						vec![format!("{}{}", rule.primary_output, ext)]
+					}
+				}
+				ParsedBmiMode::GcmCacheDir(gcm_dir) => rule
 					.provides
 					.iter()
 					.map(|provide| {
@@ -134,11 +162,12 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 							.ok_or_else(|| format!("GCM cache path is not valid UTF-8: {}", path.display()))
 					})
 					.collect::<Result<Vec<_>, _>>()?,
-				None => Vec::new(),
+				ParsedBmiMode::ModuleFileFlag(..) => Vec::new(),
 			};
 			let direct_requires = named_module_requires(&rule.requires)?;
 			input_rules.push(InputRuleInfo {
 				primary_output: rule.primary_output,
+				provides,
 				implicit_outputs,
 				direct_requires,
 			});
@@ -156,6 +185,7 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			let direct_requires = named_module_requires(&rule.requires)?;
 			input_rules.push(InputRuleInfo {
 				primary_output: rule.primary_output,
+				provides: Vec::new(),
 				implicit_outputs: Vec::new(),
 				direct_requires,
 			});
@@ -189,7 +219,7 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 			continue;
 		}
 
-		// Expand transitive module requirements because Clang needs BMI mappings for indirect imports.
+		// Expand transitive module requirements because compilers need BMI mappings for indirect imports.
 		let mut visited = HashSet::<&str>::new();
 		let mut queue = VecDeque::<&str>::new();
 		let mut resolved = Vec::<(&str, &str)>::new();
@@ -230,6 +260,7 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 
 		resolved_rules.push(ResolvedRule {
 			primary_output: rule.primary_output.as_str(),
+			provides: &rule.provides,
 			implicit_outputs: &rule.implicit_outputs,
 			resolved,
 		});
@@ -263,17 +294,34 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 	}
 
 	let mut staged_files = StagedFiles(VecDeque::new());
-	if let Some((prefix, middle, suffix)) = module_file_flag_parts {
-		for rule in &resolved_rules {
-			let mut modmap_content = String::new();
-			for (logical_name, require_path) in &rule.resolved {
-				let formatted = format!("{}{}{}{}{}", prefix, logical_name, middle, require_path, suffix);
-				modmap_content.push_str(&escape_rsp_arg(&formatted));
-				modmap_content.push('\n');
+	match bmi_mode {
+		ParsedBmiMode::ModuleFileFlag(prefix, middle, suffix) => {
+			for rule in &resolved_rules {
+				let mut modmap_content = String::new();
+				for (logical_name, require_path) in &rule.resolved {
+					let formatted = format!("{}{}{}{}{}", prefix, logical_name, middle, require_path, suffix);
+					modmap_content.push_str(&escape_rsp_arg(&formatted));
+					modmap_content.push('\n');
+				}
+				let modmap_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
+				staged_files.stage_if_changed(&modmap_path, &modmap_content)?;
 			}
-			let modmap_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
-			staged_files.stage_if_changed(&modmap_path, &modmap_content)?;
 		}
+		ParsedBmiMode::ModuleMapperExt(ext) => {
+			for rule in &resolved_rules {
+				let mut modmap_content = String::new();
+				// GCC parses each mapper line as `<module-name> <path>` and reads the path verbatim until newline.
+				for logical_name in rule.provides {
+					modmap_content.push_str(&format!("{} {}{}\n", logical_name, rule.primary_output, ext));
+				}
+				for (logical_name, require_path) in &rule.resolved {
+					modmap_content.push_str(&format!("{} {}{}\n", logical_name, require_path, ext));
+				}
+				let modmap_path = PathBuf::from(format!("{}.modmap", rule.primary_output));
+				staged_files.stage_if_changed(&modmap_path, &modmap_content)?;
+			}
+		}
+		ParsedBmiMode::GcmCacheDir(_) => {}
 	}
 	staged_files.stage_if_changed(&args.dyndep_out, &dyndep_content)?;
 
@@ -391,6 +439,19 @@ mod tests {
 
 	const MODULE_FILE_FLAG: &str = "-fmodule-file={}={}";
 
+	impl Default for CollateArgs {
+		fn default() -> Self {
+			Self {
+				dyndep_out: PathBuf::new(),
+				module_inputs: Vec::new(),
+				cpp_inputs: Vec::new(),
+				deps: Vec::new(),
+				transitive_deps: Vec::new(),
+				bmi_mode: CollateBmiMode::ModuleFileFlag(MODULE_FILE_FLAG.to_owned()),
+			}
+		}
+	}
+
 	struct TempDir(PathBuf);
 
 	impl TempDir {
@@ -474,7 +535,6 @@ mod tests {
 					cpp_inputs: vec![cpp_input],
 					deps: vec![self.b_json.clone()],
 					transitive_deps: vec![self.a_json.clone()],
-					bmi_mode: Some(CollateBmiMode::ModuleFileFlag(MODULE_FILE_FLAG.to_owned())),
 					..Default::default()
 				})
 			}
@@ -543,8 +603,52 @@ mod tests {
 		}
 
 		#[test]
-		fn emits_gcm_implicit_outputs_without_modmap() {
+		fn emits_module_mapper_and_implicit_bmi_output() {
 			let dir = TempDir::new("collate_gcc");
+			let dep_json = dir.write_file(
+				"dep.json",
+				r#"{"rules": [{"primary-output": "/build dir/dep.o", "provides": [{"logical-name": "dep"}]}]}"#,
+			);
+			let mod_obj = dir.join("src a.o");
+			let mod_json = dir.write_file(
+				"src_a.json",
+				&serde_json::json!({
+					"rules": [{
+						"primary-output": mod_obj.to_string_lossy(),
+						"provides": [{"logical-name": "my.mod:part"}],
+						"requires": [{"logical-name": "dep"}]
+					}]
+				})
+				.to_string(),
+			);
+			let dyndep_out = dir.join("lib.dd");
+
+			collate_modules(&CollateArgs {
+				dyndep_out: dyndep_out.clone(),
+				module_inputs: vec![mod_json],
+				deps: vec![dep_json],
+				bmi_mode: CollateBmiMode::ModuleMapperExt(".gcm".to_owned()),
+				..Default::default()
+			})
+			.unwrap();
+
+			let mod_obj_str = mod_obj.to_str().unwrap();
+			let dd = fs::read_to_string(&dyndep_out).unwrap();
+			let expected_obj = NinjaPath::new(mod_obj_str).unwrap().escape();
+			let expected_gcm = NinjaPath::new(&format!("{mod_obj_str}.gcm")).unwrap().escape();
+			let expected_dep = NinjaPath::new("/build dir/dep.o").unwrap().escape();
+			assert!(
+				dd.contains(&format!("build {expected_obj} | {expected_gcm}: dyndep | {expected_dep}")),
+				"unexpected dd: {dd}"
+			);
+
+			let modmap = fs::read_to_string(format!("{mod_obj_str}.modmap")).unwrap();
+			assert_eq!(modmap, format!("my.mod:part {mod_obj_str}.gcm\ndep /build dir/dep.o.gcm\n"));
+		}
+
+		#[test]
+		fn emits_gcm_cache_implicit_outputs_without_modmap() {
+			let dir = TempDir::new("collate_gcc_cache");
 			let dep_json = dir.write_file(
 				"dep.json",
 				r#"{"rules": [{"primary-output": "/build/dep.o", "provides": [{"logical-name": "dep"}]}]}"#,
@@ -568,7 +672,7 @@ mod tests {
 				dyndep_out: dyndep_out.clone(),
 				module_inputs: vec![mod_json],
 				deps: vec![dep_json],
-				bmi_mode: Some(CollateBmiMode::GcmCacheDir(gcm_dir.clone())),
+				bmi_mode: CollateBmiMode::GcmCacheDir(gcm_dir.clone()),
 				..Default::default()
 			})
 			.unwrap();
@@ -606,7 +710,6 @@ mod tests {
 				collate_modules(&CollateArgs {
 					dyndep_out: dyndep_out.clone(),
 					module_inputs: vec![a1, a2],
-					bmi_mode: Some(CollateBmiMode::ModuleFileFlag(MODULE_FILE_FLAG.to_owned())),
 					..Default::default()
 				})
 				.is_err()
@@ -636,14 +739,23 @@ mod tests {
 		}
 
 		#[test]
-		fn rejects_invalid_module_file_flag_template() {
+		fn rejects_invalid_bmi_mode_config() {
 			let dir = TempDir::new("collate_bad_flag");
 			let valid_input = dir.write_file("valid.json", r#"{"rules": [{"primary-output": "/build/main.o"}]}"#);
 			assert!(
 				collate_modules(&CollateArgs {
 					dyndep_out: dir.join("bad_flag.dd"),
+					cpp_inputs: vec![valid_input.clone()],
+					bmi_mode: CollateBmiMode::ModuleFileFlag("-fmodule-file={}".to_owned()),
+					..Default::default()
+				})
+				.is_err()
+			);
+			assert!(
+				collate_modules(&CollateArgs {
+					dyndep_out: dir.join("empty_ext.dd"),
 					cpp_inputs: vec![valid_input],
-					bmi_mode: Some(CollateBmiMode::ModuleFileFlag("-fmodule-file={}".to_owned())),
+					bmi_mode: CollateBmiMode::ModuleMapperExt(String::new()),
 					..Default::default()
 				})
 				.is_err()
