@@ -282,6 +282,25 @@ pub(super) fn msvc_compiler() -> Box<dyn Compiler> {
 	Box::new(msvc::Msvc {})
 }
 
+#[cfg(test)]
+pub(crate) fn test_clang(target: &str) -> Box<clang::Clang> {
+	Box::new(clang::Clang {
+		cmd: vec!["clang++".to_owned()],
+		version: "20.0.0".to_owned(),
+		target: target.to_owned(),
+		target_windows: target.contains("-windows-"),
+	})
+}
+
+#[cfg(test)]
+pub(crate) fn test_gcc(version: &str, target: &str) -> Box<gcc::Gcc> {
+	Box::new(gcc::Gcc {
+		cmd: vec!["g++".to_owned()],
+		version: version.to_owned(),
+		target: target.to_owned(),
+	})
+}
+
 // # Expected outputs
 
 // ## clang on Ubuntu
