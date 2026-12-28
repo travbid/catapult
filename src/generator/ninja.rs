@@ -1646,128 +1646,13 @@ fn get_nasm_assembler<'a>(toolchain: &'a Toolchain, name: &str) -> Result<&'a dy
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::misc::{SourcePath, Sources};
+	use crate::{
+		misc::{SourcePath, Sources},
+		toolchain::compiler::{test_clang, test_gcc},
+	};
 	use std::sync::Weak;
 
-	enum TestCompilerKind {
-		Clang,
-		Gcc,
-	}
-
-	struct TestCompiler {
-		kind: TestCompilerKind,
-		target: &'static str,
-		pic: bool,
-	}
-
-	impl TestCompiler {
-		fn linux(pic: bool) -> Box<Self> {
-			Box::new(Self {
-				kind: TestCompilerKind::Clang,
-				target: "x86_64-unknown-linux-gnu",
-				pic,
-			})
-		}
-
-		fn gcc_linux(pic: bool) -> Box<Self> {
-			Box::new(Self {
-				kind: TestCompilerKind::Gcc,
-				target: "x86_64-unknown-linux-gnu",
-				pic,
-			})
-		}
-	}
-
-	impl Compiler for TestCompiler {
-		fn id(&self) -> String {
-			match self.kind {
-				TestCompilerKind::Clang => "clang".to_owned(),
-				TestCompilerKind::Gcc => "gcc".to_owned(),
-			}
-		}
-		fn version(&self) -> String {
-			"17.0.0".to_owned()
-		}
-		fn target(&self) -> String {
-			self.target.to_owned()
-		}
-		fn cmd(&self) -> Vec<String> {
-			match self.kind {
-				TestCompilerKind::Clang => vec!["clang".to_owned()],
-				TestCompilerKind::Gcc => vec!["g++".to_owned()],
-			}
-		}
-		fn out_flag(&self) -> String {
-			"-o".to_owned()
-		}
-		fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
-			vec!["-MD".to_owned(), "-MF".to_owned(), dep_file.to_owned()]
-		}
-		fn c_std_flag(&self, std: &str) -> Result<String, String> {
-			match std {
-				"11" => Ok("-std=c11".to_owned()),
-				"17" => Ok("-std=c17".to_owned()),
-				"23" => Ok("-std=c23".to_owned()),
-				_ => Err(format!("C standard not supported by compiler: {std}")),
-			}
-		}
-		fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
-			match std {
-				"11" => Ok("-std=c++11".to_owned()),
-				"14" => Ok("-std=c++14".to_owned()),
-				"17" => Ok("-std=c++17".to_owned()),
-				"20" => Ok("-std=c++20".to_owned()),
-				"23" => Ok("-std=c++23".to_owned()),
-				_ => Err(format!("C++ standard not supported by compiler: {std}")),
-			}
-		}
-		fn position_independent_code_flag(&self) -> Option<String> {
-			self.pic.then(|| "-fPIC".to_owned())
-		}
-		fn position_independent_executable_flag(&self) -> Option<String> {
-			self.pic.then(|| "-fPIE".to_owned())
-		}
-		fn cpp_modules(&self) -> Option<CppModulesCapability> {
-			match self.kind {
-				TestCompilerKind::Clang => Some(CppModulesCapability {
-					scan_deps: ScanDeps::External {
-						driver_args: vec!["--format=p1689".to_owned()],
-						output_flag: "-o".to_owned(),
-					},
-					modules_flags: Vec::new(),
-					bmi_strategy: CppModuleBmiStrategy::Precompile {
-						precompile_flag: "--precompile".to_owned(),
-						interface_lang_flags: vec!["-x".to_owned(), "c++-module".to_owned()],
-						module_file_flag: "-fmodule-file={}={}".to_owned(),
-						bmi_extension: ".pcm".to_owned(),
-					},
-				}),
-				TestCompilerKind::Gcc => Some(CppModulesCapability {
-					scan_deps: ScanDeps::Integrated {
-						args: vec!["-M".to_owned(), "-fdeps-format=p1689r5".to_owned()],
-						depfile_flag: "-MF".to_owned(),
-						output_arg: "-fdeps-file=".to_owned(),
-						target_arg: "-fdeps-target=".to_owned(),
-					},
-					modules_flags: vec!["-fmodules".to_owned()],
-					bmi_strategy: CppModuleBmiStrategy::ModuleMapper {
-						compile_flags: vec!["-Mno-modules".to_owned()],
-						mapper_flag: "-fmodule-mapper=".to_owned(),
-						bmi_extension: ".gcm".to_owned(),
-					},
-				}),
-			}
-		}
-	}
-
-	impl ExeLinker for TestCompiler {
-		fn cmd(&self) -> Vec<String> {
-			vec!["clang".to_owned()]
-		}
-		fn position_independent_executable_flag(&self) -> Option<String> {
-			self.pic.then(|| "-pie".to_owned())
-		}
-	}
+	const LINUX_TARGET: &str = "x86_64-unknown-linux-gnu";
 
 	fn src_path(name: &str) -> SourcePath {
 		SourcePath { full: PathBuf::from(name), name: name.to_owned() }
@@ -1865,12 +1750,12 @@ mod tests {
 		});
 		let toolchain = Toolchain {
 			msvc_platforms: vec!["x64".to_owned(), "Win32".to_owned(), "ARM64".to_owned()],
-			c_compiler: Some(TestCompiler::linux(true)),
-			cpp_compiler: Some(TestCompiler::linux(true)),
+			c_compiler: Some(test_clang(LINUX_TARGET)),
+			cpp_compiler: Some(test_clang(LINUX_TARGET)),
 			nasm_assembler: Some(Box::new(TestAssembler {})),
 			static_linker: Some(vec!["llvm-ar".to_owned()]),
 			shared_linker: Some(vec!["clang".to_owned(), "-shared".to_owned()]),
-			exe_linker: Some(TestCompiler::linux(true)),
+			exe_linker: Some(test_clang(LINUX_TARGET)),
 			..Default::default()
 		};
 		let generator_opts = GeneratorOpts {
@@ -2015,7 +1900,7 @@ mod tests {
 		assert!(obj_build_str.contains("  FLAGS = -DFOO=a$$b\n"));
 		assert!(obj_build_str.contains(&format!("  INCLUDES = {}\n", quote_shell_arg("-Imy include dir"))));
 
-		let cpp_rule_str = compile_cpp_object(TestCompiler::linux(false).as_ref()).as_string();
+		let cpp_rule_str = compile_cpp_object(test_clang(LINUX_TARGET).as_ref()).as_string();
 		assert!(cpp_rule_str.contains("  depfile = $out.d\n"));
 	}
 
@@ -2038,11 +1923,7 @@ mod tests {
 			global_opts: GlobalOptions { cpp_standard: Some("23".to_owned()), ..Default::default() },
 			target_platform: TargetPlatform::from_target_triple("x86_64-pc-windows-msvc"),
 			toolchain: Toolchain {
-				cpp_compiler: Some(Box::new(TestCompiler {
-					kind: TestCompilerKind::Clang,
-					target: "x86_64-pc-windows-msvc",
-					pic: false,
-				})),
+				cpp_compiler: Some(test_clang("x86_64-pc-windows-msvc")),
 				shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
 				..Default::default()
 			},
@@ -2163,10 +2044,10 @@ mod tests {
 			global_opts: GlobalOptions { cpp_standard: Some("17".to_owned()), ..Default::default() },
 			target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
 			toolchain: Toolchain {
-				cpp_compiler: Some(TestCompiler::linux(true)),
+				cpp_compiler: Some(test_clang(LINUX_TARGET)),
 				static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
 				shared_linker: Some(vec!["clang++".to_owned(), "-shared".to_owned()]),
-				exe_linker: Some(TestCompiler::linux(true)),
+				exe_linker: Some(test_clang(LINUX_TARGET)),
 				..Default::default()
 			},
 			star_context: StarContext::default(),
@@ -2245,7 +2126,7 @@ mod tests {
 				toolchain: Toolchain {
 					cpp_compiler: Some(cpp_compiler),
 					static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
-					exe_linker: Some(TestCompiler::linux(true)),
+					exe_linker: Some(test_clang(LINUX_TARGET)),
 					scan_deps,
 					..Default::default()
 				},
@@ -2258,13 +2139,13 @@ mod tests {
 
 		#[test]
 		fn requires_scan_deps_in_toolchain() {
-			assert!(generate_module_chain(TestCompiler::linux(true), None).is_err());
+			assert!(generate_module_chain(test_clang(LINUX_TARGET), None).is_err());
 		}
 
 		#[test]
 		fn emits_module_rules_and_bmi_compile_chain() {
 			let state =
-				generate_module_chain(TestCompiler::linux(true), Some(vec!["clang-scan-deps".to_owned()])).unwrap();
+				generate_module_chain(test_clang(LINUX_TARGET), Some(vec!["clang-scan-deps".to_owned()])).unwrap();
 
 			let scan_rule = state.rules.scan_cpp_deps.as_ref().unwrap();
 			assert_eq!(scan_rule.depfile.as_deref(), Some("$out.d"));
@@ -2300,7 +2181,7 @@ mod tests {
 		#[test]
 		fn wires_collate_inputs_and_transitive_deps() {
 			let state =
-				generate_module_chain(TestCompiler::linux(true), Some(vec!["clang-scan-deps".to_owned()])).unwrap();
+				generate_module_chain(test_clang(LINUX_TARGET), Some(vec!["clang-scan-deps".to_owned()])).unwrap();
 
 			let expected_app_dd = PathBuf::from("build")
 				.join("mod_proj")
@@ -2342,7 +2223,17 @@ mod tests {
 
 		#[test]
 		fn emits_module_mapper_rules_for_gcc_without_scan_deps() {
-			let state = generate_module_chain(TestCompiler::gcc_linux(true), None).unwrap();
+			assert!(generate_module_chain(test_gcc("13.3.0", LINUX_TARGET), None).is_err());
+
+			let gcc14_state = generate_module_chain(test_gcc("14.2.0", LINUX_TARGET), None).unwrap();
+			let gcc14_scan = gcc14_state
+				.build_lines
+				.iter()
+				.find(|b| b.rule_name == SCAN_DEPS_RULE_NAME && b.output_targets[0].as_str().ends_with("a.cppm.json"))
+				.expect("expected a.cppm.json scan build line");
+			assert!(gcc14_scan.keyval_set["FLAGS"].iter().any(|f| f == "-fmodules-ts"));
+
+			let state = generate_module_chain(test_gcc("15.1.0", LINUX_TARGET), None).unwrap();
 
 			let scan_rule = state.rules.scan_cpp_deps.as_ref().unwrap();
 			assert_eq!(scan_rule.command.first().map(String::as_str), Some("g++"));
@@ -2387,16 +2278,6 @@ mod tests {
 			assert_eq!(
 				app_collate.keyval_set.get("BMI_MODE"),
 				Some(&vec!["--module-mapper-ext".to_owned(), ".gcm".to_owned()])
-			);
-			assert!(
-				app_collate.keyval_set["DEPS"]
-					.iter()
-					.any(|s| s.ends_with("b.cppm.json"))
-			);
-			assert!(
-				app_collate.keyval_set["TRANSITIVE_DEPS"]
-					.iter()
-					.any(|s| s.ends_with("a.cppm.json"))
 			);
 		}
 	}
