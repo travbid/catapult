@@ -30,11 +30,15 @@ pub(crate) fn handle_collate_command(matches: &ArgMatches) -> Result<(), ()> {
 		.flatten()
 		.map(PathBuf::from)
 		.collect();
-	let bmi_mode = match (matches.get_one::<String>("module-file-flag"), matches.get_one::<String>("gcm-cache-dir")) {
-		(Some(flag), None) => Some(CollateBmiMode::ModuleFileFlag(flag.clone())),
-		(None, Some(dir)) => Some(CollateBmiMode::GcmCacheDir(PathBuf::from(dir))),
-		(None, None) => None,
-		(Some(_), Some(_)) => unreachable!("bmi-strategy ArgGroup enforces mutual exclusion"),
+	let bmi_mode = match (
+		matches.get_one::<String>("module-file-flag"),
+		matches.get_one::<String>("module-mapper-ext"),
+		matches.get_one::<String>("gcm-cache-dir"),
+	) {
+		(Some(flag), None, None) => CollateBmiMode::ModuleFileFlag(flag.clone()),
+		(None, Some(ext), None) => CollateBmiMode::ModuleMapperExt(ext.clone()),
+		(None, None, Some(dir)) => CollateBmiMode::GcmCacheDir(PathBuf::from(dir)),
+		_ => unreachable!("bmi-strategy ArgGroup requires exactly one flag"),
 	};
 
 	let args = CollateArgs {

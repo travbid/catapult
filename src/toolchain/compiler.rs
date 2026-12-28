@@ -38,6 +38,13 @@ pub(crate) enum CppModuleBmiStrategy {
 		module_file_flag: String,
 		bmi_extension: String,
 	},
+	ModuleMapper {
+		compile_flags: Vec<String>,
+		mapper_flag: String,
+		bmi_extension: String,
+	},
+	// Currently unused, may be useful for gcc in the future.
+	#[allow(dead_code)]
 	CompilerCache {
 		compile_flags: Vec<String>,
 		cache_dir_name: String,

@@ -401,8 +401,11 @@ fn collate_cpp_modules() -> Result<NinjaRule, String> {
 		"$out".to_owned(),
 		"$DEPS".to_owned(),
 		"$TRANSITIVE_DEPS".to_owned(),
-		"$MODULE_FILE_FLAG".to_owned(),
-		"$GCM_CACHE_DIR".to_owned(),
+		// BMI_MODE will be one of:
+		// - --module-file-flag -fmodule-file={}={}       (clang, `Precompile` strategy)
+		// - --module-mapper-ext .gcm                     (gcc, `ModuleMapper` strategy)
+		// - --gcm-cache-dir /path/to/build_dir/gcm.cache (gcc, `CompilerCache` strategy)
+		"$BMI_MODE".to_owned(),
 		"$MODULE_IN".to_owned(),
 		"$CPP_IN".to_owned(),
 	];
@@ -1264,7 +1267,7 @@ fn compile_target_sources(
 						}
 					}
 					collate_keyvals.insert(
-						"MODULE_FILE_FLAG".to_owned(),
+						"BMI_MODE".to_owned(),
 						vec!["--module-file-flag".to_owned(), quote_shell_arg(module_file_flag)],
 					);
 					for src in &sources.cppm {
@@ -1365,15 +1368,28 @@ fn compile_target_sources(
 						});
 					}
 				}
-				CppModuleBmiStrategy::CompilerCache { compile_flags, cache_dir_name } => {
+				CppModuleBmiStrategy::ModuleMapper { .. } | CppModuleBmiStrategy::CompilerCache { .. } => {
+					let (compile_flags, mapper_flag) = match &cpp_modules_cap.bmi_strategy {
+						CppModuleBmiStrategy::ModuleMapper { compile_flags, mapper_flag, bmi_extension } => {
+							collate_keyvals.insert(
+								"BMI_MODE".to_owned(),
+								vec!["--module-mapper-ext".to_owned(), quote_shell_arg(bmi_extension)],
+							);
+							(compile_flags, Some(mapper_flag.as_str()))
+						}
+						CppModuleBmiStrategy::CompilerCache { compile_flags, cache_dir_name } => {
+							let gcm_cache_dir = NinjaPath::from_path(&build_dir.join(cache_dir_name))?;
+							collate_keyvals.insert(
+								"BMI_MODE".to_owned(),
+								vec!["--gcm-cache-dir".to_owned(), quote_shell_arg(gcm_cache_dir.as_str())],
+							);
+							(compile_flags, None)
+						}
+						CppModuleBmiStrategy::Precompile { .. } => unreachable!(),
+					};
 					if !sources.cppm.is_empty() && rules.compile_cpp_object.is_none() {
 						rules.compile_cpp_object = Some(compile_cpp_object(cpp_compiler));
 					}
-					let gcm_cache_dir = NinjaPath::from_path(&build_dir.join(cache_dir_name))?;
-					collate_keyvals.insert(
-						"GCM_CACHE_DIR".to_owned(),
-						vec!["--gcm-cache-dir".to_owned(), quote_shell_arg(gcm_cache_dir.as_str())],
-					);
 					let mut cpp_module_compile_opts = cpp_compile_opts.clone();
 					cpp_module_compile_opts.extend(compile_flags.iter().cloned());
 
@@ -1408,18 +1424,30 @@ fn compile_target_sources(
 							&[],
 							cpp_compile_opts.clone(),
 						));
+						let mut implicit_inputs = Vec::new();
+						let mut keyval_set = HashMap::from([
+							("DEFINES".to_string(), transform_defines(&source_data.defines)),
+							("FLAGS".to_string(), cpp_module_compile_opts.clone()),
+							("INCLUDES".to_owned(), include_flags(source_data)),
+						]);
+						if let Some(mapper_flag) = mapper_flag {
+							let modmap_file = obj_out.with_suffix(".modmap")?;
+							modmap_files.push(modmap_file.clone());
+							implicit_inputs.push(modmap_file.clone());
+							keyval_set.insert(
+								"MODULE_MAP".to_owned(),
+								vec![quote_shell_arg(&format!("{}{}", mapper_flag, modmap_file.as_str()))],
+							);
+						}
 						linker_inputs.push(obj_out.clone());
 						compile_builds.push(NinjaBuild {
 							inputs: vec![src_input],
+							implicit_inputs,
 							order_only_inputs: vec![dyndep_file.clone()],
 							output_targets: vec![obj_out],
 							dyndep: Some(dyndep_file.clone()),
 							rule_name: COMPILE_CPP_OBJECT_RULE_NAME.to_owned(),
-							keyval_set: HashMap::from([
-								("DEFINES".to_string(), transform_defines(&source_data.defines)),
-								("FLAGS".to_string(), cpp_module_compile_opts.clone()),
-								("INCLUDES".to_owned(), include_flags(source_data)),
-							]),
+							keyval_set,
 							..Default::default()
 						});
 					}
@@ -1722,9 +1750,10 @@ mod tests {
 						target_arg: "-fdeps-target=".to_owned(),
 					},
 					modules_flags: vec!["-fmodules".to_owned()],
-					bmi_strategy: CppModuleBmiStrategy::CompilerCache {
+					bmi_strategy: CppModuleBmiStrategy::ModuleMapper {
 						compile_flags: vec!["-Mno-modules".to_owned()],
-						cache_dir_name: "gcm.cache".to_owned(),
+						mapper_flag: "-fmodule-mapper=".to_owned(),
+						bmi_extension: ".gcm".to_owned(),
 					},
 				}),
 			}
@@ -2312,7 +2341,7 @@ mod tests {
 		}
 
 		#[test]
-		fn emits_compiler_cache_rules_for_gcc_without_scan_deps() {
+		fn emits_module_mapper_rules_for_gcc_without_scan_deps() {
 			let state = generate_module_chain(TestCompiler::gcc_linux(true), None).unwrap();
 
 			let scan_rule = state.rules.scan_cpp_deps.as_ref().unwrap();
@@ -2339,8 +2368,12 @@ mod tests {
 				})
 				.expect("expected a.cppm.o compile build line");
 			assert!(a_obj.dyndep.is_some());
-			assert!(a_obj.implicit_inputs.is_empty());
-			assert!(!a_obj.keyval_set.contains_key("MODULE_MAP"));
+			assert_eq!(a_obj.implicit_inputs.len(), 1);
+			assert!(a_obj.implicit_inputs[0].as_str().ends_with("a.cppm.o.modmap"));
+			assert_eq!(
+				a_obj.keyval_set.get("MODULE_MAP"),
+				Some(&vec![format!("-fmodule-mapper={}", a_obj.implicit_inputs[0].as_str())])
+			);
 			assert!(a_obj.keyval_set["FLAGS"].iter().any(|f| f == "-fmodules"));
 			assert!(a_obj.keyval_set["FLAGS"].iter().any(|f| f == "-Mno-modules"));
 
@@ -2349,10 +2382,12 @@ mod tests {
 				.iter()
 				.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str().ends_with("app.dd"))
 				.expect("expected app.dd collate build line");
-			assert!(app_collate.implicit_outputs.is_empty());
-			assert!(!app_collate.keyval_set.contains_key("MODULE_FILE_FLAG"));
-			let gcm_dir = PathBuf::from("build").join("gcm.cache").to_string_lossy().into_owned();
-			assert_eq!(app_collate.keyval_set.get("GCM_CACHE_DIR"), Some(&vec!["--gcm-cache-dir".to_owned(), gcm_dir]));
+			assert_eq!(app_collate.implicit_outputs.len(), 1);
+			assert!(app_collate.implicit_outputs[0].as_str().ends_with("main.cpp.o.modmap"));
+			assert_eq!(
+				app_collate.keyval_set.get("BMI_MODE"),
+				Some(&vec!["--module-mapper-ext".to_owned(), ".gcm".to_owned()])
+			);
 			assert!(
 				app_collate.keyval_set["DEPS"]
 					.iter()
