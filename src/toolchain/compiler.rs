@@ -121,151 +121,137 @@ pub(super) fn identify_assembler(cmd: Vec<String>) -> Result<Box<dyn Assembler>,
 	Err(format!("Could not identify assembler \"{}\"", exe))
 }
 
-pub(super) fn identify_compiler(cmd: Vec<String>) -> Result<Box<dyn Compiler>, String> {
-	log::debug!("identify_compiler() cmd: {}", cmd.join(" "));
+fn run_version_probe(cmd: &[String]) -> Result<String, String> {
 	let exe = match cmd.first() {
 		Some(x) => x,
-		None => return Err("Compiler command is empty".to_owned()),
+		None => return Err("Command is empty".to_owned()),
 	};
 	// The `-v` flag is a shorthand for '--verbose' or '--version --verbose'
-	// and outputs to stderr instead of stdout
-	let version_output = match process::Command::new(exe).arg("-v").output() {
+	// and outputs to stderr instead of stdout.
+	// Forward `&cmd[1..]` so cross-compilation flags such as `--target=...`
+	// report the configured target triple instead of the host triple.
+	match process::Command::new(exe).args(&cmd[1..]).arg("-v").output() {
 		Ok(x) => {
+			let stderr = String::from_utf8_lossy(&x.stderr).into_owned();
 			if !x.status.success() {
-				return Err(format!("Compiler command returned non-success exit code: \"{} -v\": {}", exe, x.status));
+				let mut msg =
+					format!("Command returned non-success exit code: \"{} -v\" ({})", cmd.join(" "), x.status);
+				let stderr_trimmed = stderr.trim();
+				if !stderr_trimmed.is_empty() {
+					msg.push('\n');
+					msg.push_str(stderr_trimmed);
+				}
+				return Err(msg);
 			}
-			String::from_utf8_lossy(&x.stderr).into_owned()
+			Ok(stderr)
 		}
-		Err(e) => {
-			return Err(format!("Error executing compiler command \"{} -v\": {}", exe, e));
-		}
-	};
-	log::debug!("{} -v output: {}", exe, version_output);
+		Err(e) => Err(format!("Error executing command: \"{} -v\" ({})", cmd.join(" "), e)),
+	}
+}
 
+pub(super) fn identify_compiler(cmd: Vec<String>) -> Result<Box<dyn Compiler>, String> {
+	log::debug!("identify_compiler() cmd: {}", cmd.join(" "));
+	let version_output = run_version_probe(&cmd)?;
+	log::debug!("{} -v output: {}", cmd.join(" "), version_output);
+	identify_compiler_from_output(&version_output, &cmd)
+}
+
+fn identify_compiler_from_output(version_output: &str, cmd: &[String]) -> Result<Box<dyn Compiler>, String> {
 	let lines = version_output.lines().collect::<Vec<&str>>();
-	let first_line = match lines.first() {
-		None => return Err("Compiler command output empty. Could not identify compiler".to_owned()),
-		Some(x) => x,
-	};
+	if lines.is_empty() {
+		return Err(format!("Command output empty: \"{} -v\"", cmd.join(" ")));
+	}
 
-	if let Some(clang) = identify_clang(first_line, &lines, &cmd)? {
-		Ok(clang)
-	} else if let Some(gcc) = identify_gcc(&lines, &cmd)? {
-		Ok(gcc)
-	} else if let Some(emcc) = identify_emscripten(first_line, &lines, &cmd)? {
+	// Check Emscripten before Clang because `emcc -v` also prints a `clang version ...` line.
+	if let Some(emcc) = identify_emscripten(&lines, cmd)? {
 		Ok(emcc)
+	} else if let Some(clang) = identify_clang(&lines, cmd)? {
+		Ok(clang)
+	} else if let Some(gcc) = identify_gcc(&lines, cmd)? {
+		Ok(gcc)
 	} else {
-		Err(format!("Could not identify compiler \"{}\"", exe))
+		Err(format!("Could not identify compiler: \"{}\"", cmd.join(" ")))
 	}
 }
 
 pub(super) fn identify_linker(cmd: Vec<String>) -> Result<Box<dyn ExeLinker>, String> {
 	log::debug!("identify_linker() cmd: {}", cmd.join(" "));
-	let exe = match cmd.first() {
-		Some(x) => x,
-		None => return Err("Linker command is empty".to_owned()),
-	};
-	// The `-v` flag is a shorthand for '--verbose' or '--version --verbose'
-	// and outputs to stderr instead of stdout
-	let version_output = match process::Command::new(exe).arg("-v").output() {
-		Ok(x) => {
-			if !x.status.success() {
-				return Err(format!("Linker command returned non-success exit code: \"{} -v\": {}", exe, x.status));
-			}
-			String::from_utf8_lossy(&x.stderr).into_owned()
-		}
-		Err(e) => {
-			return Err(format!("Error executing linker command \"{} -v\": {}", exe, e));
-		}
-	};
-	log::debug!("{} -v output: {}", exe, version_output);
+	let version_output = run_version_probe(&cmd)?;
+	log::debug!("{} -v output: {}", cmd.join(" "), version_output);
 
 	let lines = version_output.lines().collect::<Vec<&str>>();
-	let first_line = match lines.first() {
-		None => return Err("Linker command output empty. Could not identify linker".to_owned()),
-		Some(x) => x,
-	};
+	if lines.is_empty() {
+		return Err(format!("Command output empty: \"{} -v\"", cmd.join(" ")));
+	}
 
-	if let Some(clang) = identify_clang(first_line, &lines, &cmd)? {
+	// Check Emscripten before Clang because `emcc -v` also prints a `clang version ...` line.
+	if let Some(emcc) = identify_emscripten(&lines, &cmd)? {
+		Ok(emcc)
+	} else if let Some(clang) = identify_clang(&lines, &cmd)? {
 		Ok(clang)
 	} else if let Some(gcc) = identify_gcc(&lines, &cmd)? {
 		Ok(gcc)
-	} else if let Some(emcc) = identify_emscripten(first_line, &lines, &cmd)? {
-		Ok(emcc)
 	} else {
-		Err(format!("Could not identify linker \"{}\"", exe))
+		Err(format!("Could not identify linker: \"{}\"", cmd.join(" ")))
 	}
 }
 
-fn identify_clang(first_line: &str, lines: &[&str], cmd: &[String]) -> Result<Option<Box<clang::Clang>>, String> {
-	if !first_line.starts_with(CLANG_ID) && !first_line.contains(&(String::from(" ") + CLANG_ID)) {
-		return Ok(None);
-	}
-	log::info!("compiler: clang");
-	let version = find_version(first_line, CLANG_ID);
-	log::info!("compiler version: {}", version);
-
+fn find_target(lines: &[&str]) -> Result<String, String> {
 	let target = match lines.iter().find(|l| l.starts_with(TARGET_PREFIX)) {
-		None => return Err(format!("Could not find \"{}\" in compiler output", TARGET_PREFIX)),
+		None => return Err(format!("Could not find target prefix in command output: \"{}\"", TARGET_PREFIX)),
 		Some(x) => x[TARGET_PREFIX.len()..].to_owned(),
 	};
 	log::info!("compiler target: {}", target);
+	Ok(target)
+}
 
+fn identify_clang(lines: &[&str], cmd: &[String]) -> Result<Option<Box<clang::Clang>>, String> {
+	let Some(version_line) = lines
+		.iter()
+		.find(|l| l.starts_with(CLANG_ID) || l.contains(&(String::from(" ") + CLANG_ID)))
+	else {
+		return Ok(None);
+	};
+	log::info!("compiler: clang");
+	let version = find_version(version_line, CLANG_ID);
+	log::info!("compiler version: {}", version);
+	let target = find_target(lines)?;
 	let target_windows = target.contains("-windows-");
 	Ok(Some(Box::new(clang::Clang { cmd: cmd.to_vec(), version, target, target_windows })))
 }
 
 fn identify_gcc(lines: &[&str], cmd: &[String]) -> Result<Option<Box<gcc::Gcc>>, String> {
-	if let Some(line) = lines.iter().find(|l| l.starts_with(GCC_ID)) {
-		log::info!("compiler: gcc");
-
-		let version = find_version(line, GCC_ID);
-		log::info!("compiler version: {}", version);
-
-		let target = match lines.iter().find(|l| l.starts_with(TARGET_PREFIX)) {
-			None => return Err(format!("Could not find \"{}\" in compiler output", TARGET_PREFIX)),
-			Some(x) => x[TARGET_PREFIX.len()..].to_owned(),
-		};
-		log::info!("compiler target: {}", target);
-
-		Ok(Some(Box::new(gcc::Gcc { cmd: cmd.to_vec(), version, target })))
-	} else {
-		Ok(None)
-	}
+	let Some(version_line) = lines.iter().find(|l| l.starts_with(GCC_ID)) else {
+		return Ok(None);
+	};
+	log::info!("compiler: gcc");
+	let version = find_version(version_line, GCC_ID);
+	log::info!("compiler version: {}", version);
+	let target = find_target(lines)?;
+	Ok(Some(Box::new(gcc::Gcc { cmd: cmd.to_vec(), version, target })))
 }
 
-fn identify_emscripten(
-	first_line: &str,
-	lines: &[&str],
-	cmd: &[String],
-) -> Result<Option<Box<emscripten::Emscripten>>, String> {
-	if !first_line.starts_with(EMSCRIPTEN_ID) {
+fn identify_emscripten(lines: &[&str], cmd: &[String]) -> Result<Option<Box<emscripten::Emscripten>>, String> {
+	let Some(version_line) = lines.iter().find(|l| l.starts_with(EMSCRIPTEN_ID)) else {
 		return Ok(None);
-	}
+	};
 	log::info!("compiler: emscripten");
-
-	let close_paren_idx = first_line
+	let close_paren_idx = version_line
 		.chars()
 		.position(|x| x == ')')
 		.map_or(EMSCRIPTEN_ID.len(), |x| x + 1);
 	let bgn_idx = close_paren_idx
-		+ first_line[close_paren_idx..]
+		+ version_line[close_paren_idx..]
 			.chars()
 			.position(|x| !x.is_whitespace())
 			.unwrap_or(0);
-	let version = match first_line[bgn_idx..].find(' ') {
-		None => &first_line[bgn_idx..],
-		Some(offset) => &first_line[bgn_idx..bgn_idx + offset],
+	let version = match version_line[bgn_idx..].find(' ') {
+		None => &version_line[bgn_idx..],
+		Some(offset) => &version_line[bgn_idx..bgn_idx + offset],
 	}
 	.to_owned();
 	log::info!("compiler version: {}", version);
-
-	let target = match lines.iter().find(|l| l.starts_with(TARGET_PREFIX)) {
-		None => return Err(format!("Could not find \"{}\" in compiler output", TARGET_PREFIX)),
-		Some(x) => x[TARGET_PREFIX.len()..].to_owned(),
-	};
-	log::info!("compiler target: {}", target);
-
+	let target = find_target(lines)?;
 	Ok(Some(Box::new(emscripten::Emscripten { cmd: cmd.to_vec(), version, target })))
 }
 
@@ -299,6 +285,37 @@ pub(crate) fn test_gcc(version: &str, target: &str) -> Box<gcc::Gcc> {
 		version: version.to_owned(),
 		target: target.to_owned(),
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn identifies_cross_clang_and_emscripten_from_version_output() {
+		let clang_output = "\
+clang++: warning: argument unused during compilation: '-fuse-ld=lld'
+clang version 21.1.8
+Target: aarch64-unknown-linux-gnu
+";
+		let cmd = vec!["clang++".to_owned(), "--target=aarch64-linux-gnu".to_owned()];
+		let clang = identify_compiler_from_output(clang_output, &cmd).unwrap();
+		assert_eq!(clang.id(), "clang");
+		assert_eq!(clang.version(), "21.1.8");
+		assert_eq!(clang.target(), "aarch64-unknown-linux-gnu");
+		assert_eq!(clang.cmd(), cmd);
+
+		// Emscripten prints a `clang version ...` line too; dispatch must still classify it as Emscripten.
+		let emcc_output = "\
+emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 3.1.74 (abc)
+clang version 20.0.0
+Target: wasm32-unknown-emscripten
+";
+		let emcc = identify_compiler_from_output(emcc_output, &["em++".to_owned()]).unwrap();
+		assert_eq!(emcc.id(), "emscripten");
+		assert_eq!(emcc.version(), "3.1.74");
+		assert_eq!(emcc.target(), "wasm32-unknown-emscripten");
+	}
 }
 
 // # Expected outputs
