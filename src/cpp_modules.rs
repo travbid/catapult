@@ -153,7 +153,11 @@ pub(crate) fn parse_std_modules_json(json_path: &Path) -> Result<Vec<ImportedMod
 			});
 		}
 		if !missing.is_empty() {
-			return Err(format!("Missing standard library module sources: {}", missing.join(", ")));
+			return Err(format!(
+				"Missing standard library module sources: {} ({})",
+				missing.join(", "),
+				json_path.display()
+			));
 		}
 		units
 	} else {

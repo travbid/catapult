@@ -209,8 +209,15 @@ impl Compiler for Clang {
 					env::var_os("VCToolsInstallDir")
 						.map(|dir| PathBuf::from(dir).join("modules").join(MSVC_STL_MODULES_JSON))
 				};
-				match manifest_candidate.filter(|path| path.exists()) {
-					Some(path) => fs::canonicalize(&path).unwrap_or(path),
+				match manifest_candidate {
+					Some(path) => fs::canonicalize(&path).map_err(|e| {
+						format!(
+							"Could not find MSVC STL modules manifest: {} via \"{}\" ({})",
+							path.display(),
+							cmd.join(" "),
+							e
+						)
+					})?,
 					None => {
 						return Err(format!(
 							"Could not find MSVC STL modules manifest: {} via \"{}\"",
