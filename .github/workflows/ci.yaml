@@ -122,6 +122,10 @@ jobs:
       # Ubuntu's clang-tools package doesn't install an unversioned clang-scan-deps
       # symlink in /usr/bin. This step adds the active Clang bin directory to PATH.
       - run: dirname "$(readlink --canonicalize "$(command -v clang++)")" >> "$GITHUB_PATH"
+      # Ubuntu's libc++-21-dev installs libc++.modules.json in /usr/lib/x86_64-linux-gnu/ with
+      # relative paths (../share/libc++/v1/...) meant for /usr/lib/llvm-21/lib/.
+      # Revisit and remove this step once Ubuntu fixes the package layout.
+      - run: sudo mkdir --parents /usr/lib/share && sudo ln --symbolic /usr/lib/llvm-21/share/libc++ /usr/lib/share/libc++
       - name: Checkout
         uses: actions/checkout@v6
       - run: cargo build

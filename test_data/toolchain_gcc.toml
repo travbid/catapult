@@ -12,5 +12,7 @@ nasm_assemble_flags = ["-O0", "-Xgnu"]
 
 [profile.Release]
 c_compile_flags = ["-O3", "-DNDEBUG"]
-cpp_compile_flags = ["-O3", "-DNDEBUG"]
+# Ubuntu's GCC 15 enables _FORTIFY_SOURCE=3 at -O3, which triggers GCC PR 124477
+# when code calls fortified C functions such as ::printf through `import std.compat`.
+cpp_compile_flags = ["-O3", "-DNDEBUG", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]
 nasm_assemble_flags = ["-Ox", "-Xgnu"]
