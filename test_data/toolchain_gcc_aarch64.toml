@@ -1,0 +1,13 @@
+c_compiler = ["aarch64-linux-gnu-gcc"]
+cpp_compiler = ["aarch64-linux-gnu-g++"]
+static_linker = ["aarch64-linux-gnu-ar", "qc"]
+shared_linker = ["aarch64-linux-gnu-g++", "-shared"]
+exe_linker = ["aarch64-linux-gnu-g++"]
+
+[profile.Debug]
+c_compile_flags = ["-Og", "-g3", "-D_DEBUG"]
+cpp_compile_flags = ["-Og", "-g3", "-D_DEBUG"]
+
+[profile.Release]
+c_compile_flags = ["-O3", "-DNDEBUG"]
+cpp_compile_flags = ["-O3", "-DNDEBUG"]
