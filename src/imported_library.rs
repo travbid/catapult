@@ -83,11 +83,6 @@ fn std_project() -> &'static Arc<Project> {
 	})
 }
 
-fn std_compat_requires() -> &'static [LinkPtr] {
-	static LINKS: OnceLock<[LinkPtr; 1]> = OnceLock::new();
-	LINKS.get_or_init(|| [LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Std))])
-}
-
 impl ImportedLibrary {
 	pub fn std_target(std_mod: StdModule) -> Arc<Self> {
 		match std_mod {
@@ -116,11 +111,6 @@ impl ImportedLibrary {
 					.clone()
 			}
 		}
-	}
-
-	// TODO: CPS imported libraries declared via import_cps() will use this method to bind their parent project.
-	pub(crate) fn set_parent(&mut self, parent: Weak<Project>) {
-		self.parent_project = parent;
 	}
 }
 
@@ -180,7 +170,11 @@ impl LinkTarget for ImportedLibrary {
 	fn propagated_links(&self) -> (&[LinkPtr], &[LinkPtr]) {
 		match &self.origin {
 			ImportedOrigin::StdModule(StdModule::Std) => (&[], &[]),
-			ImportedOrigin::StdModule(StdModule::Compat) => (std_compat_requires(), &[]),
+			ImportedOrigin::StdModule(StdModule::Compat) => {
+				static LINKS: OnceLock<[LinkPtr; 1]> = OnceLock::new();
+				let links = LINKS.get_or_init(|| [LinkPtr::Imported(Self::std_target(StdModule::Std))]);
+				(links, &[])
+			}
 		}
 	}
 }

@@ -1478,7 +1478,7 @@ fn new_native_target_common(
 			LinkPtr::Imported(lib) => match lib.origin {
 				ImportedOrigin::StdModule(_) => {
 					return Err(format!(
-						"C++20 standard library modules are not supported by the Xcode generator in target: {} ({})",
+						"C++ standard library modules are not supported by the Xcode generator in target: {} ({})",
 						target.name(),
 						lib.name
 					));

@@ -29,14 +29,20 @@ struct P3286ModuleEntry {
 	logical_name: String,
 	#[serde(rename = "source-path")]
 	source_path: String,
+	#[serde(rename = "is-interface", default)]
+	is_interface: Option<bool>,
 	#[serde(rename = "local-arguments", default)]
 	local_arguments: Option<P3286LocalArgs>,
 }
 
 #[derive(Deserialize, Default)]
 struct P3286LocalArgs {
+	#[serde(rename = "include-directories", default)]
+	include_directories: Vec<String>,
 	#[serde(rename = "system-include-directories", default)]
 	system_include_directories: Vec<String>,
+	#[serde(default)]
+	definitions: Vec<serde_json::Value>,
 }
 
 fn resolve_manifest_path(base_dir: &Path, raw: &str) -> PathBuf {
@@ -58,12 +64,26 @@ fn parse_p3286_modules(
 	let mut units = Vec::with_capacity(modules.len());
 	let mut missing = Vec::new();
 	for module in modules {
+		if module.is_interface == Some(false) {
+			return Err(format!(
+				"Non-interface P3286 module units are not supported: {} ({})",
+				module.logical_name,
+				json_path.display()
+			));
+		}
 		let source_path = resolve_manifest_path(base_dir, &module.source_path);
 		if !source_path.exists() {
 			missing.push(source_path.display().to_string());
 		}
 		let mut system_include_dirs = IndexSet::new();
 		if let Some(local_args) = module.local_arguments {
+			if !local_args.include_directories.is_empty() || !local_args.definitions.is_empty() {
+				return Err(format!(
+					"Unsupported P3286 local-arguments entries: {} ({})",
+					module.logical_name,
+					json_path.display()
+				));
+			}
 			for dir in local_args.system_include_directories {
 				system_include_dirs.insert(resolve_manifest_path(base_dir, &dir));
 			}
@@ -118,6 +138,7 @@ pub(crate) fn parse_std_modules_json(json_path: &Path) -> Result<Vec<ImportedMod
 			let logical_name = match Path::new(&source).file_name().and_then(|name| name.to_str()) {
 				Some(name) if name.eq_ignore_ascii_case("std.ixx") => StdModule::Std.logical_name(),
 				Some(name) if name.eq_ignore_ascii_case("std.compat.ixx") => StdModule::Compat.logical_name(),
+				// Catapult ignores other entries so future Visual Studio additions do not break manifest parsing.
 				_ => continue,
 			};
 			let source_path = resolve_manifest_path(base_dir, &source);
@@ -351,7 +372,7 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 							"Required module is a private transitive dependency: {} (required by {})",
 							req, rule.primary_output
 						));
-					} else if let Some(std_mod) = StdModule::from_logical_name(req) {
+					} else if StdModule::from_logical_name(req).is_some() {
 						validation_errors.push(format!(
 							"Required standard library module not linked: {} (required by {})",
 							req, rule.primary_output
@@ -381,7 +402,7 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 				Some(path) => path.as_str(),
 				None => {
 					rule_has_errors = true;
-					if let Some(std_mod) = StdModule::from_logical_name(logical_name) {
+					if StdModule::from_logical_name(logical_name).is_some() {
 						validation_errors.push(format!(
 							"Transitive required standard library module not linked: {} (required by {})",
 							logical_name, rule.primary_output
@@ -740,6 +761,18 @@ mod tests {
 			(
 				"bad_p3286_ver.json",
 				r#"{"version": 2, "modules": [{"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm"}, {"logical-name": "std.compat", "source-path": "../share/libc++/v1/std.compat.cppm"}]}"#,
+			),
+			(
+				"non_interface.json",
+				r#"{"version": 1, "modules": [{"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm", "is-interface": false}, {"logical-name": "std.compat", "source-path": "../share/libc++/v1/std.compat.cppm"}]}"#,
+			),
+			(
+				"unsupported_include_dirs.json",
+				r#"{"version": 1, "modules": [{"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm", "local-arguments": {"include-directories": ["../share/libc++/v1"]}}, {"logical-name": "std.compat", "source-path": "../share/libc++/v1/std.compat.cppm"}]}"#,
+			),
+			(
+				"unsupported_definitions.json",
+				r#"{"version": 1, "modules": [{"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm", "local-arguments": {"definitions": [{"name": "FOO"}]}}, {"logical-name": "std.compat", "source-path": "../share/libc++/v1/std.compat.cppm"}]}"#,
 			),
 			(
 				"bad_msvc_ver.json",

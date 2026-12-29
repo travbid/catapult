@@ -912,7 +912,7 @@ fn add_project_references(
 			LinkPtr::Imported(lib) => match lib.origin {
 				ImportedOrigin::StdModule(_) => {
 					return Err(format!(
-						"C++20 standard library modules are not supported by the MSVC generator: {}",
+						"C++ standard library modules are not supported by the MSVC generator: {}",
 						lib.name
 					));
 				}

@@ -181,30 +181,43 @@ impl Compiler for Clang {
 			DetectedStdLib::LibCxx => query_compiler_file_name(&cmd, compile_opts, LIBCXX_MODULES_JSON)?,
 			DetectedStdLib::LibStdCxx => query_compiler_file_name(&cmd, compile_opts, LIBSTDCXX_MODULES_JSON)?,
 			DetectedStdLib::MsvcStl => {
+				// `query_compiler_file_name` does not search MSVC's `modules/` directory.
+				// Instead, `--trace-includes` prints top-level includes to stderr as
+				// `. <toolset>\include\version`. MSVC ships `modules\modules.json` as a
+				// sibling of that `include\` directory.
 				let stderr = String::from_utf8_lossy(&output.stderr);
 				let version_header = stderr.lines().find_map(|line| {
 					let path = Path::new(line.strip_prefix(". ")?.trim());
 					let file_name = path.file_name()?.to_str()?;
 					file_name.eq_ignore_ascii_case("version").then(|| path.to_path_buf())
 				});
-				let candidate_from_header = version_header
-					.as_deref()
-					.and_then(Path::parent)
-					.and_then(Path::parent)
-					.map(|toolset_dir| toolset_dir.join("modules").join(MSVC_STL_MODULES_JSON));
-				if let Some(path) = candidate_from_header.filter(|path| path.exists()) {
-					fs::canonicalize(&path).unwrap_or(path)
-				} else if let Some(path) = env::var_os("VCToolsInstallDir")
-					.map(|dir| PathBuf::from(dir).join("modules").join(MSVC_STL_MODULES_JSON))
-					.filter(|path| path.exists())
-				{
-					fs::canonicalize(&path).unwrap_or(path)
+				let manifest_candidate = if let Some(version_header) = version_header {
+					// Catapult only checks the toolset that owns `<version>` so it does not
+					// mix headers and modules across toolsets.
+					version_header
+						.parent()
+						.and_then(Path::parent)
+						.map(|toolset_dir| toolset_dir.join("modules").join(MSVC_STL_MODULES_JSON))
 				} else {
-					return Err(format!(
-						"Could not find MSVC STL modules manifest: {} via \"{}\"",
-						MSVC_STL_MODULES_JSON,
+					// Visual Studio developer prompts set `VCToolsInstallDir` to the active
+					// toolset root. Catapult only uses this fallback when `--trace-includes`
+					// did not report `<version>`.
+					log::warn!(
+						"Could not locate MSVC STL <version> header via --trace-includes; falling back to VCToolsInstallDir: \"{}\"",
 						cmd.join(" ")
-					));
+					);
+					env::var_os("VCToolsInstallDir")
+						.map(|dir| PathBuf::from(dir).join("modules").join(MSVC_STL_MODULES_JSON))
+				};
+				match manifest_candidate.filter(|path| path.exists()) {
+					Some(path) => fs::canonicalize(&path).unwrap_or(path),
+					None => {
+						return Err(format!(
+							"Could not find MSVC STL modules manifest: {} via \"{}\"",
+							MSVC_STL_MODULES_JSON,
+							cmd.join(" ")
+						));
+					}
 				}
 			}
 		};
