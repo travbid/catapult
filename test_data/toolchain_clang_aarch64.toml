@@ -1,0 +1,14 @@
+c_compiler = ["clang", "--target=aarch64-linux-gnu"]
+cpp_compiler = ["clang++", "--target=aarch64-linux-gnu"]
+scan_deps = ["clang-scan-deps"]
+static_linker = ["llvm-ar", "qc"]
+shared_linker = ["clang++", "--target=aarch64-linux-gnu", "-shared"]
+exe_linker = ["clang++", "--target=aarch64-linux-gnu"]
+
+[profile.Debug]
+c_compile_flags = ["-Og", "-g3", "-D_DEBUG"]
+cpp_compile_flags = ["-Og", "-g3", "-D_DEBUG"]
+
+[profile.Release]
+c_compile_flags = ["-O3", "-DNDEBUG"]
+cpp_compile_flags = ["-O3", "-DNDEBUG"]

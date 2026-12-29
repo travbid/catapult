@@ -156,6 +156,53 @@ jobs:
       - run: ./build_test02_release/test_two/myexe abc def
       - run: ./build_test02_release/my_depend/mytest
 
+  ubuntu-ninja-cross-aarch64:
+    name: Build and Run (Ubuntu / Ninja / Cross aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update
+      - run: >
+          sudo apt-get install -y
+          clang-tools
+          g++-aarch64-linux-gnu
+          llvm
+          ninja-build
+          qemu-user
+      # Ubuntu's clang-tools package doesn't install an unversioned clang-scan-deps
+      # symlink in /usr/bin. This step adds the active Clang bin directory to PATH.
+      - run: dirname "$(readlink --canonicalize "$(command -v clang++)")" >> "$GITHUB_PATH"
+      - name: Checkout
+        uses: actions/checkout@v6
+      - run: cargo build
+
+      - run: ./target/debug/catapult generate --source-dir test_data/test_01 --build-dir build_gcc_test01 --generator Ninja --toolchain test_data/toolchain_gcc_aarch64.toml --profile Debug
+      - run: cat build_gcc_test01/build.ninja
+      - run: ninja -C build_gcc_test01 -v myexe mytest
+      - run: file ./build_gcc_test01/test_one/myexe | grep "ARM aarch64"
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_gcc_test01/test_one/myexe abc def
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_gcc_test01/my_depend/mytest
+
+      - run: ./target/debug/catapult generate --source-dir test_data/test_02 --build-dir build_gcc_test02 --generator Ninja --toolchain test_data/toolchain_gcc_aarch64.toml --profile Debug
+      - run: cat build_gcc_test02/build.ninja
+      - run: ninja -C build_gcc_test02 -v myexe mytest
+      - run: file ./build_gcc_test02/test_two/myexe | grep "ARM aarch64"
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_gcc_test02/test_two/myexe abc def
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_gcc_test02/my_depend/mytest
+
+      - run: ./target/debug/catapult generate --source-dir test_data/test_01 --build-dir build_clang_test01 --generator Ninja --toolchain test_data/toolchain_clang_aarch64.toml --profile Debug
+      - run: cat build_clang_test01/build.ninja
+      - run: ninja -C build_clang_test01 -v myexe mytest
+      - run: file ./build_clang_test01/test_one/myexe | grep "ARM aarch64"
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_clang_test01/test_one/myexe abc def
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_clang_test01/my_depend/mytest
+
+      - run: ./target/debug/catapult generate --source-dir test_data/test_02 --build-dir build_clang_test02 --generator Ninja --toolchain test_data/toolchain_clang_aarch64.toml --profile Debug
+      - run: cat build_clang_test02/build.ninja
+      - run: ninja -C build_clang_test02 -v myexe mytest
+      - run: file ./build_clang_test02/test_two/myexe | grep "ARM aarch64"
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_clang_test02/test_two/myexe abc def
+      - run: qemu-aarch64 -L /usr/aarch64-linux-gnu ./build_clang_test02/my_depend/mytest
+
   ubuntu-ninja-emscripten:
     name: Build and Run (Ubuntu / Ninja / Emscripten)
     runs-on: ubuntu-latest
