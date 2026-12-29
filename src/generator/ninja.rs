@@ -12,9 +12,11 @@ use super::{TargetPlatform, Toolchain};
 use crate::{
 	GlobalOptions,
 	executable::Executable,
+	imported_library::{ImportedConfig, ImportedLibrary, ImportedModuleUnit, ImportedOrigin},
 	interface_library::InterfaceLibrary,
 	link_type::LinkPtr,
 	misc::{
+		SourcePath,
 		Sources,
 		index_set::IndexSet, //
 		join_parent,
@@ -26,7 +28,7 @@ use crate::{
 	starlark_generator::eval_vars,
 	starlark_object_library::StarGeneratorVars,
 	static_library::StaticLibrary,
-	target::Target,
+	target::{LinkTarget, Target},
 	toolchain::{
 		Profile,
 		compiler::{
@@ -444,10 +446,11 @@ fn precompile_cpp_mod(
 	}
 }
 
-fn compile_cpp_bmi_object(compiler: &dyn Compiler) -> NinjaRule {
+fn compile_cpp_bmi_object(compiler: &dyn Compiler, bmi_object_flags: &[String]) -> NinjaRule {
 	let mut command: Vec<String> = compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)).collect();
 	// Lowering a .pcm to .o skips preprocessing, so omit preprocessor and depfile flags.
 	command.extend(vec!["$FLAGS".to_owned(), "$MODULE_MAP".to_owned()]);
+	command.extend(bmi_object_flags.iter().map(|arg| quote_rule_arg(arg)));
 	command.extend(vec![
 		compiler.out_flag(),
 		"$out".to_owned(),
@@ -572,11 +575,15 @@ struct NinjaGenerationState {
 	rules: NinjaRules,
 	build_lines: Vec<NinjaBuild>,
 	link_targets: HashMap<LinkPtr, LinkArg>,
+	std_module_units: Option<Vec<ImportedModuleUnit>>,
 }
 
+#[derive(Default)]
 struct SourceData {
 	includes: Vec<PathBuf>,
+	system_includes: Vec<PathBuf>,
 	defines: Vec<String>,
+	cpp_compile_flags: Vec<String>,
 }
 
 impl Ninja {
@@ -808,7 +815,7 @@ fn add_static_lib_target(
 	let mut defines = lib.internal_defines();
 	defines.extend_from_slice(&generator_vars.defines);
 
-	let source_data = SourceData { includes, defines };
+	let source_data = SourceData { includes, defines, ..Default::default() };
 	let module_deps =
 		collect_target_module_deps(lib.link_private.iter().chain(lib.link_public.iter()), generator_opts, state)?;
 
@@ -886,7 +893,7 @@ fn add_object_lib_target(
 	let mut defines = lib.internal_defines();
 	defines.extend_from_slice(&generator_vars.defines);
 
-	let source_data = SourceData { includes, defines };
+	let source_data = SourceData { includes, defines, ..Default::default() };
 	let module_deps =
 		collect_target_module_deps(lib.link_private.iter().chain(lib.link_public.iter()), generator_opts, state)?;
 
@@ -947,7 +954,7 @@ fn add_shared_lib_target(
 	let mut defines = lib.internal_defines();
 	defines.extend_from_slice(&generator_vars.defines);
 
-	let source_data = SourceData { includes, defines };
+	let source_data = SourceData { includes, defines, ..Default::default() };
 	let module_deps =
 		collect_target_module_deps(lib.link_private.iter().chain(lib.link_public.iter()), generator_opts, state)?;
 
@@ -1057,7 +1064,7 @@ fn add_executable_target(
 	let mut defines = exe.internal_defines();
 	defines.extend_from_slice(&generator_vars.defines);
 
-	let source_data = SourceData { includes, defines };
+	let source_data = SourceData { includes, defines, ..Default::default() };
 	let module_deps = collect_target_module_deps(exe.links.iter(), generator_opts, state)?;
 
 	let compiled = compile_target_sources(
@@ -1123,6 +1130,76 @@ fn add_executable_target(
 	Ok(())
 }
 
+fn add_imported_lib_target(
+	lib: &Arc<ImportedLibrary>,
+	generator_opts: &GeneratorOpts,
+	state: &mut NinjaGenerationState,
+) -> Result<LinkArg, String> {
+	// TODO: Add a Common Package Specification (CPS) arm here to resolve per-configuration CPS targets.
+	let config = match &lib.origin {
+		ImportedOrigin::StdModule(std_mod) => {
+			let std_units = if let Some(units) = &state.std_module_units {
+				units
+			} else {
+				let cpp_compiler = get_cpp_compiler(&generator_opts.toolchain, &lib.name)?;
+				let mut probe_opts = generator_opts.profile.cpp_compile_flags.clone();
+				if let Some(cpp_std) = &generator_opts.global_opts.cpp_standard {
+					probe_opts.push(cpp_compiler.cpp_std_flag(cpp_std)?);
+				}
+				if let Some(true) = generator_opts.global_opts.position_independent_code {
+					if let Some(fpic_flag) = cpp_compiler.position_independent_code_flag() {
+						probe_opts.push(fpic_flag);
+					}
+				}
+				let units = cpp_compiler.std_module_sources(&probe_opts)?.ok_or_else(|| {
+					format!("C++ standard library modules are not supported by the compiler: {}", cpp_compiler.id())
+				})?;
+				state.std_module_units.insert(units)
+			};
+			let unit = std_units
+				.iter()
+				.find(|unit| unit.logical_name == std_mod.logical_name())
+				.cloned()
+				.ok_or_else(|| format!("Standard library module not found in compiler manifest: {}", lib.name))?;
+			ImportedConfig { requires: lib.public_links(), cpp_modules: vec![unit] }
+		}
+	};
+
+	let module_deps = collect_target_module_deps(config.requires.iter(), generator_opts, state)?;
+	let mut linker_inputs = Vec::new();
+	let mut module_scans = Vec::new();
+	// TODO: Append prebuilt CPS archive or shared library artifacts to linker_inputs here.
+	if !config.cpp_modules.is_empty() {
+		let mut cppm = Vec::with_capacity(config.cpp_modules.len());
+		let mut system_includes = IndexSet::new();
+		let mut cpp_compile_flags = Vec::new();
+		for unit in config.cpp_modules {
+			cppm.push(SourcePath { full: unit.source_path, name: unit.logical_name });
+			system_includes.extend(unit.system_include_dirs);
+			cpp_compile_flags.extend(unit.extra_compile_flags);
+		}
+		let sources = Sources { cppm, ..Default::default() };
+		let source_data = SourceData {
+			system_includes: system_includes.into_iter().collect(),
+			cpp_compile_flags,
+			..Default::default()
+		};
+		let compiled = compile_target_sources(
+			TargetType::Lib,
+			&sources,
+			generator_opts,
+			lib.as_ref(),
+			&source_data,
+			&module_deps,
+			&mut state.rules,
+		)?;
+		state.build_lines.extend(compiled.build_lines);
+		linker_inputs.extend(compiled.linker_inputs);
+		module_scans = compiled.module_scans;
+	}
+	build_link_arg(linker_inputs, &module_scans, &config.requires, &[], generator_opts, state)
+}
+
 fn ensure_link_target<'a>(
 	link: &LinkPtr,
 	generator_opts: &GeneratorOpts,
@@ -1134,6 +1211,7 @@ fn ensure_link_target<'a>(
 			LinkPtr::Object(lib) => add_object_lib_target(lib, generator_opts, state)?,
 			LinkPtr::Interface(lib) => add_interface_lib_target(lib, generator_opts, state)?,
 			LinkPtr::Shared(lib) => add_shared_lib_target(lib, generator_opts, state)?,
+			LinkPtr::Imported(lib) => add_imported_lib_target(lib, generator_opts, state)?,
 		};
 		state.link_targets.insert(link.clone(), link_arg);
 	}
@@ -1141,11 +1219,16 @@ fn ensure_link_target<'a>(
 }
 
 fn include_flags(source_data: &SourceData) -> Vec<String> {
-	source_data
+	let mut flags: Vec<String> = source_data
 		.includes
 		.iter()
 		.map(|x| quote_shell_arg(&("-I".to_owned() + x.to_string_lossy().trim_start_matches(r"\\?\"))))
-		.collect()
+		.collect();
+	for dir in &source_data.system_includes {
+		flags.push("-isystem".to_owned());
+		flags.push(quote_shell_arg(dir.to_string_lossy().trim_start_matches(r"\\?\")));
+	}
+	flags
 }
 
 enum TargetType {
@@ -1225,6 +1308,7 @@ fn compile_target_sources(
 				cpp_compile_opts.push(fpic_flag);
 			}
 		}
+		cpp_compile_opts.extend(source_data.cpp_compile_flags.iter().cloned());
 		let uses_cpp_modules = !sources.cppm.is_empty() || !module_deps.direct_dep_scans.is_empty();
 		if uses_cpp_modules {
 			let cpp_modules_cap = cpp_compiler.cpp_modules().ok_or_else(|| {
@@ -1253,6 +1337,7 @@ fn compile_target_sources(
 					interface_lang_flags,
 					module_file_flag,
 					bmi_extension,
+					bmi_object_flags,
 				} => {
 					if !sources.cppm.is_empty() {
 						if rules.precompile_cpp_mod.is_none() {
@@ -1263,7 +1348,7 @@ fn compile_target_sources(
 							));
 						}
 						if rules.compile_cpp_bmi_object.is_none() {
-							rules.compile_cpp_bmi_object = Some(compile_cpp_bmi_object(cpp_compiler));
+							rules.compile_cpp_bmi_object = Some(compile_cpp_bmi_object(cpp_compiler, bmi_object_flags));
 						}
 					}
 					collate_keyvals.insert(
@@ -1890,7 +1975,7 @@ mod tests {
 			NinjaPath::new(r"C:\src\a$b.cpp").unwrap(),
 			&SourceData {
 				includes: vec![PathBuf::from("my include dir")],
-				defines: Vec::new(),
+				..Default::default()
 			},
 			NinjaPath::new(r"C:\build\a$b.o").unwrap(),
 			"compile_cpp_object".to_owned(),
@@ -2279,6 +2364,199 @@ mod tests {
 				app_collate.keyval_set.get("BMI_MODE"),
 				Some(&vec!["--module-mapper-ext".to_owned(), ".gcm".to_owned()])
 			);
+		}
+
+		#[test]
+		fn emits_std_and_compat_targets_on_demand_for_clang_and_gcc() {
+			use crate::imported_library::StdModule;
+
+			struct StdStubCompiler {
+				inner: Box<dyn Compiler>,
+				std_units: Vec<ImportedModuleUnit>,
+			}
+			impl Compiler for StdStubCompiler {
+				fn id(&self) -> String {
+					self.inner.id()
+				}
+				fn version(&self) -> String {
+					self.inner.version()
+				}
+				fn target(&self) -> String {
+					self.inner.target()
+				}
+				fn cmd(&self) -> Vec<String> {
+					self.inner.cmd()
+				}
+				fn out_flag(&self) -> String {
+					self.inner.out_flag()
+				}
+				fn depfile_flags(&self, dep_file: &str) -> Vec<String> {
+					self.inner.depfile_flags(dep_file)
+				}
+				fn c_std_flag(&self, std: &str) -> Result<String, String> {
+					self.inner.c_std_flag(std)
+				}
+				fn cpp_std_flag(&self, std: &str) -> Result<String, String> {
+					self.inner.cpp_std_flag(std)
+				}
+				fn position_independent_code_flag(&self) -> Option<String> {
+					self.inner.position_independent_code_flag()
+				}
+				fn position_independent_executable_flag(&self) -> Option<String> {
+					self.inner.position_independent_executable_flag()
+				}
+				fn cpp_modules(&self) -> Option<CppModulesCapability> {
+					self.inner.cpp_modules()
+				}
+				fn std_module_sources(
+					&self,
+					_compile_opts: &[String],
+				) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
+					Ok(Some(self.std_units.clone()))
+				}
+			}
+
+			fn generate_with_std_links(
+				cpp_compiler: Box<dyn Compiler>,
+				scan_deps: Option<Vec<String>>,
+				exe_links: Vec<LinkPtr>,
+			) -> NinjaGenerationState {
+				let project = Arc::new_cyclic(|weak_parent| Project {
+					info: Arc::new(crate::project::ProjectInfo {
+						name: "std_proj".to_owned(),
+						path: PathBuf::from("."),
+					}),
+					executables: vec![executable(
+						weak_parent,
+						"app",
+						Sources { cpp: vec![src_path("main.cpp")], ..Default::default() },
+						exe_links,
+					)],
+					..Default::default()
+				});
+				let opts = GeneratorOpts {
+					build_dir: PathBuf::from("build"),
+					profile: Profile::default(),
+					global_opts: GlobalOptions { cpp_standard: Some("23".to_owned()), ..Default::default() },
+					target_platform: TargetPlatform::from_target_triple(LINUX_TARGET),
+					toolchain: Toolchain {
+						cpp_compiler: Some(cpp_compiler),
+						exe_linker: Some(test_clang(LINUX_TARGET)),
+						scan_deps,
+						..Default::default()
+					},
+					star_context: StarContext::default(),
+				};
+				let mut state = NinjaGenerationState::default();
+				Ninja::generate_inner(&project, &opts, &mut state).unwrap();
+				state
+			}
+
+			let clang_std = vec![
+				ImportedModuleUnit {
+					logical_name: "std".to_owned(),
+					source_path: PathBuf::from("/usr/share/libc++ dir/v1/std.cppm"),
+					system_include_dirs: vec![PathBuf::from("/usr/share/libc++ dir/v1")],
+					extra_compile_flags: vec!["-Wno-reserved-module-identifier".to_owned()],
+				},
+				ImportedModuleUnit {
+					logical_name: "std.compat".to_owned(),
+					source_path: PathBuf::from("/usr/share/libc++ dir/v1/std.compat.cppm"),
+					system_include_dirs: vec![PathBuf::from("/usr/share/libc++ dir/v1")],
+					extra_compile_flags: vec!["-Wno-reserved-module-identifier".to_owned()],
+				},
+			];
+
+			// Linking only std.std builds std without building std.compat, using logical output paths.
+			let clang_std_only = generate_with_std_links(
+				Box::new(StdStubCompiler { inner: test_clang(LINUX_TARGET), std_units: clang_std }),
+				Some(vec!["clang-scan-deps".to_owned()]),
+				vec![LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Std))],
+			);
+			assert!(
+				clang_std_only
+					.rules
+					.compile_cpp_bmi_object
+					.as_ref()
+					.unwrap()
+					.command
+					.iter()
+					.any(|arg| arg == "-Wno-unused-command-line-argument")
+			);
+			let std_pcm = clang_std_only
+				.build_lines
+				.iter()
+				.find(|b| {
+					b.rule_name == PRECOMPILE_CPP_MOD_RULE_NAME && b.output_targets[0].as_str().ends_with("std.pcm")
+				})
+				.expect("expected std.pcm precompile build line");
+			assert!(!std_pcm.output_targets[0].as_str().contains("libc++ dir"));
+			assert!(
+				std_pcm.keyval_set["FLAGS"]
+					.iter()
+					.any(|f| f == "-Wno-reserved-module-identifier")
+			);
+			assert_eq!(
+				std_pcm.keyval_set["INCLUDES"],
+				vec!["-isystem".to_owned(), quote_shell_arg("/usr/share/libc++ dir/v1")]
+			);
+			assert!(
+				!clang_std_only
+					.build_lines
+					.iter()
+					.any(|b| b.output_targets.iter().any(|p| p.as_str().contains("std.compat")))
+			);
+
+			// Linking std.compat on GCC builds std first and wires both scans and objects into the executable.
+			let gcc_std = vec![
+				ImportedModuleUnit {
+					logical_name: "std".to_owned(),
+					source_path: PathBuf::from("/usr/include/c++/16/bits/std.cc"),
+					system_include_dirs: Vec::new(),
+					extra_compile_flags: Vec::new(),
+				},
+				ImportedModuleUnit {
+					logical_name: "std.compat".to_owned(),
+					source_path: PathBuf::from("/usr/include/c++/16/bits/std.compat.cc"),
+					system_include_dirs: Vec::new(),
+					extra_compile_flags: Vec::new(),
+				},
+			];
+			let gcc_compat = generate_with_std_links(
+				Box::new(StdStubCompiler { inner: test_gcc("15.2.0", LINUX_TARGET), std_units: gcc_std }),
+				None,
+				vec![LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Compat))],
+			);
+			let compat_collate = gcc_compat
+				.build_lines
+				.iter()
+				.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str().ends_with("std.compat.dd"))
+				.expect("expected std.compat.dd collate build line");
+			assert!(
+				compat_collate.keyval_set["DEPS"]
+					.iter()
+					.any(|s| s.ends_with("std.json"))
+			);
+
+			let app_collate = gcc_compat
+				.build_lines
+				.iter()
+				.find(|b| b.rule_name == COLLATE_RULE_NAME && b.output_targets[0].as_str().ends_with("app.dd"))
+				.expect("expected app.dd collate build line");
+			assert!(app_collate.keyval_set["DEPS"].iter().any(|s| s.ends_with("std.json")));
+			assert!(
+				app_collate.keyval_set["DEPS"]
+					.iter()
+					.any(|s| s.ends_with("std.compat.json"))
+			);
+
+			let exe_link = gcc_compat
+				.build_lines
+				.iter()
+				.find(|b| b.rule_name == "link_exe")
+				.expect("expected link_exe build line");
+			assert!(exe_link.inputs.iter().any(|p| p.as_str().ends_with("std.o")));
+			assert!(exe_link.inputs.iter().any(|p| p.as_str().ends_with("std.compat.o")));
 		}
 	}
 }

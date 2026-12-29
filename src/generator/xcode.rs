@@ -17,6 +17,7 @@ use starlark::values::OwnedFrozenValue;
 use crate::{
 	GlobalOptions,
 	executable::Executable,
+	imported_library::ImportedOrigin,
 	link_type::LinkPtr,
 	misc::{
 		Sources, //
@@ -1100,6 +1101,7 @@ fn link_as_key(link: &LinkPtr) -> *const dyn Target {
 		LinkPtr::Object(x) => as_key(x),
 		LinkPtr::Interface(x) => as_key(x),
 		LinkPtr::Shared(x) => as_key(x),
+		LinkPtr::Imported(x) => as_key(x),
 	}
 }
 
@@ -1203,6 +1205,9 @@ fn project_targets(
 				native_target_keys.push(key);
 			}
 			LinkPtr::Interface(_) => {}
+			// Consumers link imported libraries directly through their own build settings
+			// instead of referencing a separate PBXNativeTarget.
+			LinkPtr::Imported(_) => {}
 		}
 	}
 
@@ -1468,6 +1473,17 @@ fn new_native_target_common(
 	for link in target.internal_links() {
 		match link {
 			LinkPtr::Interface(_) => {}
+			// TODO: Emit per-configuration imported library build settings here when Catapult supports
+			// Common Package Specification (CPS) imported libraries.
+			LinkPtr::Imported(lib) => match lib.origin {
+				ImportedOrigin::StdModule(_) => {
+					return Err(format!(
+						"C++20 standard library modules are not supported by the Xcode generator in target: {} ({})",
+						target.name(),
+						lib.name
+					));
+				}
+			},
 			_ => physical_links.insert(link),
 		}
 	}
@@ -2368,6 +2384,12 @@ fn test_pbxproj_generation() {
 		}
 		fn cpp_modules(&self) -> Option<crate::toolchain::compiler::CppModulesCapability> {
 			None
+		}
+		fn std_module_sources(
+			&self,
+			_compile_opts: &[String],
+		) -> Result<Option<Vec<crate::imported_library::ImportedModuleUnit>>, String> {
+			Ok(None)
 		}
 	}
 	impl ExeLinker for TestCompiler {

@@ -182,6 +182,10 @@ impl StarProject {
 						let lib_mut = unsafe { &mut (*Arc::as_ptr(lib).cast_mut()) };
 						lib_mut.set_parent(weak_parent.clone());
 					}
+					LinkPtr::Imported(lib) => {
+						let lib_mut = unsafe { &mut (*Arc::as_ptr(lib).cast_mut()) };
+						lib_mut.set_parent(weak_parent.clone());
+					}
 				}
 			}
 			project

@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::{
+	imported_library::ImportedLibrary,
 	interface_library::InterfaceLibrary,
 	object_library::ObjectLibrary,
 	project::Project,
@@ -19,6 +20,7 @@ pub enum LinkPtr {
 	Object(Arc<ObjectLibrary>),
 	Interface(Arc<InterfaceLibrary>),
 	Shared(Arc<SharedLibrary>),
+	Imported(Arc<ImportedLibrary>),
 }
 
 impl cmp::PartialEq for LinkPtr {
@@ -36,6 +38,9 @@ impl cmp::PartialEq for LinkPtr {
 			(Self::Shared(a), Self::Shared(b)) => {
 				core::ptr::eq(Arc::as_ptr(a) as *const (), Arc::as_ptr(b) as *const ())
 			}
+			(Self::Imported(a), Self::Imported(b)) => {
+				core::ptr::eq(Arc::as_ptr(a) as *const (), Arc::as_ptr(b) as *const ())
+			}
 			_ => false,
 		}
 	}
@@ -47,10 +52,11 @@ impl hash::Hash for LinkPtr {
 		H: std::hash::Hasher,
 	{
 		match self {
-			Self::Static(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Object(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Interface(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Shared(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Static(x) => (0u8, Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Object(x) => (1u8, Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Interface(x) => (2u8, Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Shared(x) => (3u8, Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Imported(x) => (4u8, Arc::as_ptr(x) as *const ()).hash(hasher),
 		}
 	}
 }
@@ -62,6 +68,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.name(),
 			Self::Interface(x) => x.name(),
 			Self::Shared(x) => x.name(),
+			Self::Imported(x) => x.name(),
 		}
 	}
 	fn output_name(&self) -> &str {
@@ -70,6 +77,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.output_name(),
 			Self::Interface(x) => x.output_name(),
 			Self::Shared(x) => x.output_name(),
+			Self::Imported(x) => x.output_name(),
 		}
 	}
 	fn project(&self) -> Arc<Project> {
@@ -78,6 +86,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.project(),
 			Self::Interface(x) => x.project(),
 			Self::Shared(x) => x.project(),
+			Self::Imported(x) => x.project(),
 		}
 	}
 	fn internal_includes(&self) -> Vec<PathBuf> {
@@ -86,6 +95,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.internal_includes(),
 			Self::Interface(x) => x.internal_includes(),
 			Self::Shared(x) => x.internal_includes(),
+			Self::Imported(x) => x.internal_includes(),
 		}
 	}
 	fn internal_defines(&self) -> Vec<String> {
@@ -94,6 +104,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.internal_defines(),
 			Self::Interface(x) => x.internal_defines(),
 			Self::Shared(x) => x.internal_defines(),
+			Self::Imported(x) => x.internal_defines(),
 		}
 	}
 	fn internal_link_flags(&self) -> Vec<String> {
@@ -102,6 +113,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.internal_link_flags(),
 			Self::Interface(x) => x.internal_link_flags(),
 			Self::Shared(x) => x.internal_link_flags(),
+			Self::Imported(x) => x.internal_link_flags(),
 		}
 	}
 	fn internal_links(&self) -> Vec<LinkPtr> {
@@ -110,6 +122,7 @@ impl Target for LinkPtr {
 			Self::Object(x) => x.internal_links(),
 			Self::Interface(x) => x.internal_links(),
 			Self::Shared(x) => x.internal_links(),
+			Self::Imported(x) => x.internal_links(),
 		}
 	}
 }
@@ -121,6 +134,7 @@ impl LinkTarget for LinkPtr {
 			Self::Object(x) => x.public_includes_recursive(),
 			Self::Interface(x) => x.public_includes_recursive(),
 			Self::Shared(x) => x.public_includes_recursive(),
+			Self::Imported(x) => x.public_includes_recursive(),
 		}
 	}
 
@@ -130,6 +144,7 @@ impl LinkTarget for LinkPtr {
 			Self::Object(x) => x.public_defines_recursive(),
 			Self::Interface(x) => x.public_defines_recursive(),
 			Self::Shared(x) => x.public_defines_recursive(),
+			Self::Imported(x) => x.public_defines_recursive(),
 		}
 	}
 
@@ -139,6 +154,7 @@ impl LinkTarget for LinkPtr {
 			Self::Object(x) => x.public_link_flags(),
 			Self::Interface(x) => x.public_link_flags(),
 			Self::Shared(x) => x.public_link_flags(),
+			Self::Imported(x) => x.public_link_flags(),
 		}
 	}
 
@@ -148,6 +164,7 @@ impl LinkTarget for LinkPtr {
 			Self::Object(x) => x.public_links(),
 			Self::Interface(x) => x.public_links(),
 			Self::Shared(x) => x.public_links(),
+			Self::Imported(x) => x.public_links(),
 		}
 	}
 
@@ -157,6 +174,7 @@ impl LinkTarget for LinkPtr {
 			Self::Object(x) => x.propagated_links(),
 			Self::Interface(x) => x.propagated_links(),
 			Self::Shared(x) => x.propagated_links(),
+			Self::Imported(x) => x.propagated_links(),
 		}
 	}
 }

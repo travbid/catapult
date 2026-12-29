@@ -1,10 +1,15 @@
+use crate::{cpp_modules::parse_std_modules_json, imported_library::ImportedModuleUnit};
+
 use super::{
 	Compiler, //
 	CppModuleBmiStrategy,
 	CppModulesCapability,
 	ExeLinker,
 	ScanDeps,
+	query_compiler_file_name,
 };
+
+const LIBSTDCXX_MODULES_JSON: &str = "libstdc++.modules.json";
 
 pub(crate) struct Gcc {
 	pub(super) cmd: Vec<String>,
@@ -92,6 +97,14 @@ impl Compiler for Gcc {
 				bmi_extension: ".gcm".to_owned(),
 			},
 		})
+	}
+
+	fn std_module_sources(&self, compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
+		if self.cpp_modules().is_none() {
+			return Ok(None);
+		}
+		let manifest_path = query_compiler_file_name(&self.cmd, compile_opts, LIBSTDCXX_MODULES_JSON)?;
+		Ok(Some(parse_std_modules_json(&manifest_path)?))
 	}
 }
 

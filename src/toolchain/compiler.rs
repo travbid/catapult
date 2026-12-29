@@ -4,7 +4,9 @@ mod gcc;
 mod msvc;
 mod nasm;
 
-use std::process;
+use std::{fs, path::PathBuf, process};
+
+use crate::imported_library::ImportedModuleUnit;
 
 const CLANG_ID: &str = "clang version ";
 const EMSCRIPTEN_ID: &str = "emcc ";
@@ -37,6 +39,7 @@ pub(crate) enum CppModuleBmiStrategy {
 		interface_lang_flags: Vec<String>,
 		module_file_flag: String,
 		bmi_extension: String,
+		bmi_object_flags: Vec<String>,
 	},
 	ModuleMapper {
 		compile_flags: Vec<String>,
@@ -74,6 +77,7 @@ pub trait Compiler {
 	fn position_independent_executable_flag(&self) -> Option<String>;
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability>;
+	fn std_module_sources(&self, compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String>;
 }
 
 pub trait StaticLinker {
@@ -262,6 +266,49 @@ fn find_version(line: &str, ver_str: &str) -> String {
 		Some(offset) => &line[bgn_idx..bgn_idx + offset],
 	};
 	version.to_owned()
+}
+
+pub(super) fn query_compiler_file_name(
+	cmd: &[String],
+	compile_opts: &[String],
+	file_name: &str,
+) -> Result<PathBuf, String> {
+	log::debug!("query_compiler_file_name {}", cmd.join(" "));
+	let exe = cmd.first().ok_or_else(|| "C++ compiler command is empty".to_owned())?;
+	let output = process::Command::new(exe)
+		.args(&cmd[1..])
+		.args(compile_opts)
+		.arg(format!("-print-file-name={}", file_name))
+		.output()
+		.map_err(|e| {
+			format!("Could not query stdlib modules manifest: {} via \"{}\" ({})", file_name, cmd.join(" "), e)
+		})?;
+	if !output.status.success() {
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		let stderr = stderr.trim();
+		if stderr.is_empty() {
+			return Err(format!(
+				"Stdlib modules manifest query failed: {} via \"{}\" ({})",
+				file_name,
+				cmd.join(" "),
+				output.status
+			));
+		}
+		return Err(format!(
+			"Stdlib modules manifest query failed: {} via \"{}\" ({}): {}",
+			file_name,
+			cmd.join(" "),
+			output.status,
+			stderr
+		));
+	}
+	let raw_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+	log::debug!("query_compiler_file_name raw path: {}", raw_path);
+	if raw_path.is_empty() || raw_path == file_name {
+		return Err(format!("Could not find stdlib modules manifest: {} via \"{}\"", file_name, cmd.join(" ")));
+	}
+	let path = PathBuf::from(raw_path);
+	Ok(fs::canonicalize(&path).unwrap_or(path))
 }
 
 pub(super) fn msvc_compiler() -> Box<dyn Compiler> {

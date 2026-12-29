@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
 	GlobalOptions,
+	imported_library::ImportedOrigin,
 	link_type::LinkPtr, //
 	misc::{Sources, index_map, join_parent},
 	object_library::ObjectLibrary,
@@ -486,6 +487,9 @@ impl Msvc {
 						add_shared_lib(lib, proj_opts, targets)?;
 					}
 				}
+				// Consumers link imported libraries directly through their own .vcxproj properties
+				// instead of referencing a separate .vcxproj project.
+				LinkPtr::Imported(_) => {}
 			}
 		}
 		for exe in &project.executables {
@@ -903,6 +907,16 @@ fn add_project_references(
 				};
 				add_dependency(proj_ref);
 			}
+			// TODO: Emit per-configuration imported library properties here when Catapult supports
+			// Common Package Specification (CPS) imported libraries.
+			LinkPtr::Imported(lib) => match lib.origin {
+				ImportedOrigin::StdModule(_) => {
+					return Err(format!(
+						"C++20 standard library modules are not supported by the MSVC generator: {}",
+						lib.name
+					));
+				}
+			},
 		}
 	}
 	Ok(out_str)

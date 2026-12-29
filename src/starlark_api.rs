@@ -5,6 +5,7 @@ use allocative::Allocative;
 use starlark::{
 	environment::GlobalsBuilder,
 	eval::Evaluator,
+	starlark_simple_value,
 	values::{
 		AllocValue, //
 		Heap,
@@ -17,7 +18,9 @@ use starlark::{
 };
 
 use crate::{
+	imported_library::{ImportedLibrary, StdModule},
 	starlark_executable::{StarExecutable, StarExecutableWrapper},
+	starlark_imported_library::{StarImportedLibWrapper, StarImportedLibrary},
 	starlark_interface_library::{StarIfaceLibWrapper, StarIfaceLibrary},
 	starlark_link_target::{StarLinkTarget, StarLinkTargetRef},
 	starlark_object_library::{StarGeneratorVars, StarObjLibWrapper, StarObjectLibrary},
@@ -70,6 +73,38 @@ impl<'v> StarlarkValue<'v> for Context {
 	}
 }
 
+#[derive(Debug, Clone, ProvidesStaticType, NoSerialize, Allocative)]
+pub struct StdModuleNamespace;
+
+impl fmt::Display for StdModuleNamespace {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "std")
+	}
+}
+
+starlark_simple_value!(StdModuleNamespace);
+
+#[starlark::values::starlark_value(type = "StdModuleNamespace")]
+impl<'v> StarlarkValue<'v> for StdModuleNamespace {
+	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+		let std_mod = match attribute {
+			"std" => StdModule::Std,
+			"compat" => StdModule::Compat,
+			_ => return None,
+		};
+		let lib = Arc::new(StarImportedLibrary { lib: ImportedLibrary::std_target(std_mod) });
+		Some(heap.alloc(StarImportedLibWrapper(lib)))
+	}
+
+	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+		matches!(attribute, "std" | "compat")
+	}
+
+	fn dir_attr(&self) -> Vec<String> {
+		vec!["std".to_owned(), "compat".to_owned()]
+	}
+}
+
 fn get_link_targets(links: Vec<Value>) -> Result<Vec<Arc<dyn StarLinkTarget>>, anyhow::Error> {
 	let mut link_targets = Vec::<Arc<dyn StarLinkTarget>>::with_capacity(links.len());
 	for link in links {
@@ -87,6 +122,10 @@ fn get_link_targets(links: Vec<Value>) -> Result<Vec<Arc<dyn StarLinkTarget>>, a
 				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
 			},
 			"ObjectLibrary" => match StarObjLibWrapper::from_value(link) {
+				Some(x) => link_targets.push(x.0.clone()),
+				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
+			},
+			"ImportedLibrary" => match StarImportedLibWrapper::from_value(link) {
 				Some(x) => link_targets.push(x.0.clone()),
 				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
 			},

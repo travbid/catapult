@@ -1,3 +1,5 @@
+use crate::imported_library::ImportedModuleUnit;
+
 use super::{Compiler, CppModulesCapability, ExeLinker};
 
 pub(crate) struct Emscripten {
@@ -61,6 +63,10 @@ impl Compiler for Emscripten {
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		None
+	}
+
+	fn std_module_sources(&self, _compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
+		Ok(None)
 	}
 }
 

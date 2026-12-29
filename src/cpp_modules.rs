@@ -7,7 +7,150 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{generator::ninja::NinjaPath, misc::index_map::IndexMap};
+use crate::{
+	generator::ninja::NinjaPath,
+	imported_library::{ImportedModuleUnit, StdModule},
+	misc::{index_map::IndexMap, index_set::IndexSet},
+};
+
+#[derive(Deserialize)]
+struct ModulesManifest {
+	version: Option<u32>,
+	library: Option<String>,
+	modules: Option<Vec<P3286ModuleEntry>>,
+	// MSVC STL's pre-P3286 modules.json uses `module-sources` (paired with `library`) instead of `modules`.
+	#[serde(rename = "module-sources")]
+	module_sources: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct P3286ModuleEntry {
+	#[serde(rename = "logical-name")]
+	logical_name: String,
+	#[serde(rename = "source-path")]
+	source_path: String,
+	#[serde(rename = "local-arguments", default)]
+	local_arguments: Option<P3286LocalArgs>,
+}
+
+#[derive(Deserialize, Default)]
+struct P3286LocalArgs {
+	#[serde(rename = "system-include-directories", default)]
+	system_include_directories: Vec<String>,
+}
+
+fn resolve_manifest_path(base_dir: &Path, raw: &str) -> PathBuf {
+	let joined = base_dir.join(raw);
+	fs::canonicalize(&joined).unwrap_or(joined)
+}
+
+// TODO: Reuse this P3286 parser for Common Package Specification (CPS) cpp_module_metadata files.
+fn parse_p3286_modules(
+	base_dir: &Path,
+	json_path: &Path,
+	version: Option<u32>,
+	modules: Vec<P3286ModuleEntry>,
+) -> Result<Vec<ImportedModuleUnit>, String> {
+	if version != Some(1) {
+		return Err(format!("Unsupported P3286 modules manifest version: {} ({:?})", json_path.display(), version));
+	}
+
+	let mut units = Vec::with_capacity(modules.len());
+	let mut missing = Vec::new();
+	for module in modules {
+		let source_path = resolve_manifest_path(base_dir, &module.source_path);
+		if !source_path.exists() {
+			missing.push(source_path.display().to_string());
+		}
+		let mut system_include_dirs = IndexSet::new();
+		if let Some(local_args) = module.local_arguments {
+			for dir in local_args.system_include_directories {
+				system_include_dirs.insert(resolve_manifest_path(base_dir, &dir));
+			}
+		}
+		units.push(ImportedModuleUnit {
+			logical_name: module.logical_name,
+			source_path,
+			system_include_dirs: system_include_dirs.into_iter().collect(),
+			extra_compile_flags: Vec::new(),
+		});
+	}
+
+	if !missing.is_empty() {
+		return Err(format!("Missing module sources in manifest: {} ({})", missing.join(", "), json_path.display()));
+	}
+
+	Ok(units)
+}
+
+pub(crate) fn parse_std_modules_json(json_path: &Path) -> Result<Vec<ImportedModuleUnit>, String> {
+	let base_dir = json_path
+		.parent()
+		.ok_or_else(|| format!("Invalid modules manifest path: {}", json_path.display()))?;
+	let content = fs::read_to_string(json_path)
+		.map_err(|e| format!("Could not read modules manifest: {} ({})", json_path.display(), e))?;
+	let manifest: ModulesManifest = serde_json::from_str(&content)
+		.map_err(|e| format!("Could not parse modules manifest: {} ({})", json_path.display(), e))?;
+
+	let units = if let Some(modules) = manifest.modules {
+		parse_p3286_modules(base_dir, json_path, manifest.version, modules)?
+	} else if let Some(module_sources) = manifest.module_sources {
+		// MSVC STL shipped a pre-P3286 modules.json schema with `"library": "microsoft/STL"`
+		// and a flat `"module-sources"` list. That schema does not include logical module names.
+		// Catapult infers each logical name from the `.ixx` filename below.
+		if manifest.library.as_deref() != Some("microsoft/STL") {
+			return Err(format!(
+				"Unsupported modules manifest library: {} ({:?})",
+				json_path.display(),
+				manifest.library
+			));
+		}
+		if manifest.version != Some(1) {
+			return Err(format!(
+				"Unsupported MSVC STL modules manifest version: {} ({:?})",
+				json_path.display(),
+				manifest.version
+			));
+		}
+		let mut units = Vec::new();
+		let mut missing = Vec::new();
+		for source in module_sources {
+			let logical_name = match Path::new(&source).file_name().and_then(|name| name.to_str()) {
+				Some(name) if name.eq_ignore_ascii_case("std.ixx") => StdModule::Std.logical_name(),
+				Some(name) if name.eq_ignore_ascii_case("std.compat.ixx") => StdModule::Compat.logical_name(),
+				_ => continue,
+			};
+			let source_path = resolve_manifest_path(base_dir, &source);
+			if !source_path.exists() {
+				missing.push(source_path.display().to_string());
+			}
+			units.push(ImportedModuleUnit {
+				logical_name: logical_name.to_owned(),
+				source_path,
+				system_include_dirs: Vec::new(),
+				extra_compile_flags: Vec::new(),
+			});
+		}
+		if !missing.is_empty() {
+			return Err(format!("Missing standard library module sources: {}", missing.join(", ")));
+		}
+		units
+	} else {
+		return Err(format!("Unrecognized modules manifest format: {}", json_path.display()));
+	};
+
+	for required in [StdModule::Std, StdModule::Compat] {
+		if !units.iter().any(|unit| unit.logical_name == required.logical_name()) {
+			return Err(format!(
+				"Missing module entry in modules manifest: {} ({})",
+				required.logical_name(),
+				json_path.display()
+			));
+		}
+	}
+
+	Ok(units)
+}
 
 #[derive(Debug)]
 pub enum CollateBmiMode {
@@ -208,6 +351,11 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 							"Required module is a private transitive dependency: {} (required by {})",
 							req, rule.primary_output
 						));
+					} else if let Some(std_mod) = StdModule::from_logical_name(req) {
+						validation_errors.push(format!(
+							"Required standard library module not linked: {} (required by {})",
+							req, rule.primary_output
+						));
 					} else {
 						validation_errors
 							.push(format!("Required module not found: {} (required by {})", req, rule.primary_output));
@@ -233,10 +381,17 @@ pub fn collate_modules(args: &CollateArgs) -> Result<(), String> {
 				Some(path) => path.as_str(),
 				None => {
 					rule_has_errors = true;
-					validation_errors.push(format!(
-						"Transitive required module not found: {} (required by {})",
-						logical_name, rule.primary_output
-					));
+					if let Some(std_mod) = StdModule::from_logical_name(logical_name) {
+						validation_errors.push(format!(
+							"Transitive required standard library module not linked: {} (required by {})",
+							logical_name, rule.primary_output
+						));
+					} else {
+						validation_errors.push(format!(
+							"Transitive required module not found: {} (required by {})",
+							logical_name, rule.primary_output
+						));
+					}
 					continue;
 				}
 			};
@@ -478,6 +633,124 @@ mod tests {
 		fn drop(&mut self) {
 			// Ignore cleanup failures so test panic details remain visible.
 			let _ = fs::remove_dir_all(&self.0);
+		}
+	}
+
+	#[test]
+	fn parse_std_modules_json_supports_p3286_and_msvc_manifests() {
+		let dir = TempDir::new("std_manifest");
+		let lib_dir = dir.join("lib");
+		let share_dir = dir.join("share").join("libc++").join("v1");
+		fs::create_dir_all(&lib_dir).unwrap();
+		fs::create_dir_all(&share_dir).unwrap();
+		let std_cppm = share_dir.join("std.cppm");
+		let compat_cppm = share_dir.join("std.compat.cppm");
+		fs::write(&std_cppm, "").unwrap();
+		fs::write(&compat_cppm, "").unwrap();
+
+		let p3286_path = lib_dir.join("libc++.modules.json");
+		fs::write(
+			&p3286_path,
+			r#"{
+				"version": 1,
+				"revision": 1,
+				"modules": [
+					{
+						"logical-name": "std",
+						"source-path": "../share/libc++/v1/std.cppm",
+						"local-arguments": {
+							"system-include-directories": ["../share/libc++/v1"]
+						}
+					},
+					{
+						"logical-name": "std.compat",
+						"source-path": "../share/libc++/v1/std.compat.cppm",
+						"local-arguments": {
+							"system-include-directories": ["../share/libc++/v1"]
+						}
+					}
+				]
+			}"#,
+		)
+		.unwrap();
+		let p3286 = parse_std_modules_json(&p3286_path).unwrap();
+		assert_eq!(
+			p3286,
+			vec![
+				ImportedModuleUnit {
+					logical_name: "std".to_owned(),
+					source_path: fs::canonicalize(&std_cppm).unwrap(),
+					system_include_dirs: vec![fs::canonicalize(&share_dir).unwrap()],
+					extra_compile_flags: Vec::new(),
+				},
+				ImportedModuleUnit {
+					logical_name: "std.compat".to_owned(),
+					source_path: fs::canonicalize(&compat_cppm).unwrap(),
+					system_include_dirs: vec![fs::canonicalize(&share_dir).unwrap()],
+					extra_compile_flags: Vec::new(),
+				},
+			]
+		);
+
+		let msvc_dir = dir.join("msvc_modules");
+		fs::create_dir_all(&msvc_dir).unwrap();
+		let std_ixx = msvc_dir.join("std.ixx");
+		let compat_ixx = msvc_dir.join("std.compat.ixx");
+		fs::write(&std_ixx, "").unwrap();
+		fs::write(&compat_ixx, "").unwrap();
+		let msvc_path = msvc_dir.join("modules.json");
+		fs::write(
+			&msvc_path,
+			r#"{
+				"version": 1,
+				"revision": 0,
+				"library": "microsoft/STL",
+				"module-sources": ["std.ixx", "std.compat.ixx"]
+			}"#,
+		)
+		.unwrap();
+		let msvc = parse_std_modules_json(&msvc_path).unwrap();
+		assert_eq!(
+			msvc,
+			vec![
+				ImportedModuleUnit {
+					logical_name: "std".to_owned(),
+					source_path: fs::canonicalize(&std_ixx).unwrap(),
+					system_include_dirs: Vec::new(),
+					extra_compile_flags: Vec::new(),
+				},
+				ImportedModuleUnit {
+					logical_name: "std.compat".to_owned(),
+					source_path: fs::canonicalize(&compat_ixx).unwrap(),
+					system_include_dirs: Vec::new(),
+					extra_compile_flags: Vec::new(),
+				},
+			]
+		);
+
+		let invalid_cases = [
+			(
+				"missing_compat.json",
+				r#"{"version": 1, "modules": [{"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm"}]}"#,
+			),
+			(
+				"missing_file.json",
+				r#"{"version": 1, "modules": [{"logical-name": "std", "source-path": "nope.cppm"}, {"logical-name": "std.compat", "source-path": "nope2.cppm"}]}"#,
+			),
+			(
+				"bad_p3286_ver.json",
+				r#"{"version": 2, "modules": [{"logical-name": "std", "source-path": "../share/libc++/v1/std.cppm"}, {"logical-name": "std.compat", "source-path": "../share/libc++/v1/std.compat.cppm"}]}"#,
+			),
+			(
+				"bad_msvc_ver.json",
+				r#"{"version": 2, "library": "microsoft/STL", "module-sources": ["std.ixx", "std.compat.ixx"]}"#,
+			),
+			("unknown_fmt.json", r#"{"version": 1}"#),
+		];
+		for (name, json) in invalid_cases {
+			let path = lib_dir.join(name);
+			fs::write(&path, json).unwrap();
+			assert!(parse_std_modules_json(&path).is_err(), "expected error for {name}");
 		}
 	}
 

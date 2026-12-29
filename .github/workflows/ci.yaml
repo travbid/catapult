@@ -51,6 +51,7 @@ jobs:
       - run: sudo apt-get update
       - run: >
           sudo apt-get install -y
+          libc++-dev
           llvm
           nasm
           ninja-build
@@ -114,6 +115,7 @@ jobs:
       - run: >
           sudo apt-get install -y
           clang-tools
+          libc++-dev
           llvm
           nasm
           ninja-build

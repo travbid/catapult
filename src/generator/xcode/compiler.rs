@@ -1,4 +1,4 @@
-use crate::toolchain::compiler::CppModulesCapability;
+use crate::{imported_library::ImportedModuleUnit, toolchain::compiler::CppModulesCapability};
 
 // This struct exists only so that recipe files that read e.g.
 // `GLOBAL.toolchain.c_compiler` when used with the Xcode generator will get
@@ -63,5 +63,9 @@ impl crate::toolchain::compiler::Compiler for Xcode {
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		None
+	}
+
+	fn std_module_sources(&self, _compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
+		Ok(None)
 	}
 }

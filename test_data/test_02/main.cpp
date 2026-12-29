@@ -1,11 +1,9 @@
-#include <array>
-#include <cstdlib>
-#include <iostream>
-
 #include "zstd.h"
 
 #include "blobject.h"
 #include "nasmproj.h"
+
+import std.compat;
 
 import mylib;
 
@@ -24,7 +22,7 @@ int main(int argc, char**) {  //
 
   if (ZSTD_isError(csz)) {
     std::cout << "ZSTD error: " << ZSTD_getErrorName(csz) << "\n";
-    return EXIT_FAILURE;
+    return 1;
   }
 
   for (const auto c : fbuf) {
@@ -41,7 +39,7 @@ int main(int argc, char**) {  //
 
   const int asm_result = asm_add_two_numbers(argc, argc);
   std::cout << "      argc: " << argc << "\n";
-  std::cout << "asm_result: " << asm_result << "\n";
+  ::printf("asm_result: %d\n", asm_result);
 
   return asm_result - (argc + argc);
 }
