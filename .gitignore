@@ -1,6 +1,7 @@
 /build/
 /build_*/**/*
 /target/
+/untracked/
 
 .vs/
 .vscode/
