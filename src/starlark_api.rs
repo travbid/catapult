@@ -8,13 +8,7 @@ use starlark::{
 	methods_static, starlark_module, starlark_simple_value,
 	typing::Ty,
 	values::{
-		AllocValue, //
-		Heap,
-		NoSerialize,
-		ProvidesStaticType,
-		StarlarkValue,
-		UnpackValue,
-		Value,
+		NoSerialize, ProvidesStaticType, StarlarkValue, UnpackValue, Value,
 		list::{AllocList, ListRef, UnpackList},
 		none::NoneOr,
 		type_repr::StarlarkTypeRepr,
@@ -40,39 +34,6 @@ type GeneratorVarsCallable<'v> = StarlarkCallableChecked<'v, (StarContext,), Sta
 #[derive(ProvidesStaticType)]
 pub(crate) struct ProjectState {
 	pub(crate) project: Arc<Mutex<StarProject>>,
-}
-
-#[derive(Debug, Clone, ProvidesStaticType, NoSerialize, Allocative)]
-pub struct Context {
-	pub compiler_id: String,
-}
-impl fmt::Display for Context {
-	fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-		write!(fmt, "Context")
-	}
-}
-impl<'v> AllocValue<'v> for Context {
-	fn alloc_value(self, heap: starlark::values::Heap<'v>) -> starlark::values::Value<'v> {
-		heap.alloc_simple(self)
-	}
-}
-
-#[starlark::values::starlark_value(type = "Context")]
-impl<'v> StarlarkValue<'v> for Context {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"compiler_id" => Some(heap.alloc(self.compiler_id.clone())),
-			_ => None,
-		}
-	}
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		attribute == "compiler_id"
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["compiler_id".to_owned()];
-		attrs
-	}
 }
 
 #[derive(Debug, Clone, ProvidesStaticType, NoSerialize, Allocative)]
@@ -169,9 +130,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	) -> anyhow::Result<StarStaticLibWrapper> {
 		let state = eval
 			.extra
-			.unwrap()
-			.downcast_ref::<ProjectState>()
-			.ok_or(anyhow::anyhow!("No state"))?;
+			.and_then(|extra| extra.downcast_ref::<ProjectState>())
+			.ok_or_else(|| anyhow::anyhow!("Missing project state"))?;
 		let lib = Arc::new(StarStaticLibrary {
 			parent_project: Arc::downgrade(&state.project),
 			name,
@@ -206,9 +166,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	) -> anyhow::Result<StarObjLibWrapper> {
 		let state = eval
 			.extra
-			.unwrap()
-			.downcast_ref::<ProjectState>()
-			.ok_or(anyhow::anyhow!("No state"))?;
+			.and_then(|extra| extra.downcast_ref::<ProjectState>())
+			.ok_or_else(|| anyhow::anyhow!("Missing project state"))?;
 		let lib = Arc::new(StarObjectLibrary {
 			parent_project: Arc::downgrade(&state.project),
 			name,
@@ -239,9 +198,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	) -> anyhow::Result<StarIfaceLibWrapper> {
 		let state = eval
 			.extra
-			.unwrap()
-			.downcast_ref::<ProjectState>()
-			.ok_or(anyhow::anyhow!("No state"))?;
+			.and_then(|extra| extra.downcast_ref::<ProjectState>())
+			.ok_or_else(|| anyhow::anyhow!("Missing project state"))?;
 		let lib = Arc::new(StarIfaceLibrary {
 			parent_project: Arc::downgrade(&state.project),
 			name,
@@ -271,9 +229,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	) -> anyhow::Result<StarSharedLibWrapper> {
 		let state = eval
 			.extra
-			.unwrap()
-			.downcast_ref::<ProjectState>()
-			.ok_or(anyhow::anyhow!("No state"))?;
+			.and_then(|extra| extra.downcast_ref::<ProjectState>())
+			.ok_or_else(|| anyhow::anyhow!("Missing project state"))?;
 		let lib = Arc::new(StarSharedLibrary {
 			parent_project: Arc::downgrade(&state.project),
 			name,
@@ -305,9 +262,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	) -> anyhow::Result<StarExecutableWrapper> {
 		let state = eval
 			.extra
-			.unwrap()
-			.downcast_ref::<ProjectState>()
-			.ok_or(anyhow::anyhow!("No state"))?;
+			.and_then(|extra| extra.downcast_ref::<ProjectState>())
+			.ok_or_else(|| anyhow::anyhow!("Missing project state"))?;
 		let exe = Arc::new(StarExecutable {
 			parent_project: Arc::downgrade(&state.project),
 			name,
