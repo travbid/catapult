@@ -10,8 +10,8 @@ use starlark::{
 	environment::{
 		Methods, //
 		MethodsBuilder,
-		MethodsStatic,
 	},
+	methods_static,
 	starlark_module, //
 	starlark_simple_value,
 	values::{
@@ -119,15 +119,12 @@ impl StarExecutable {
 
 #[starlark_module]
 fn executable_methods_impl(builder: &mut MethodsBuilder) {
-	fn name<'v>(this: &'v StarExecutableWrapper, heap: &'v Heap) -> anyhow::Result<StringValue<'v>> {
+	fn name<'v>(this: &'v StarExecutableWrapper, heap: Heap<'v>) -> anyhow::Result<StringValue<'v>> {
 		Ok(heap.alloc_str(&format!(":{}", this.0.name)))
 	}
 }
 
-fn executable_methods() -> Option<&'static Methods> {
-	static RES: MethodsStatic = MethodsStatic::new();
-	RES.methods(executable_methods_impl)
-}
+methods_static!(EXECUTABLE_METHODS = executable_methods_impl);
 
 #[derive(Debug, Allocative, ProvidesStaticType, NoSerialize)]
 pub(super) struct StarExecutableWrapper(pub(super) Arc<StarExecutable>);
@@ -141,17 +138,17 @@ impl fmt::Display for StarExecutableWrapper {
 #[starlark::values::starlark_value(type = "Executable")]
 impl<'v> StarlarkValue<'v> for StarExecutableWrapper {
 	fn get_methods() -> Option<&'static Methods> {
-		executable_methods()
+		Some(EXECUTABLE_METHODS.methods())
 	}
 
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"include_dirs" => Some(heap.alloc(self.0.include_dirs.clone())),
 			_ => None,
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		attribute == "include_dirs"
 	}
 

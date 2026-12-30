@@ -45,7 +45,7 @@ impl fmt::Display for StarContext {
 
 #[starlark::values::starlark_value(type = "Context")]
 impl<'v> StarlarkValue<'v> for StarContext {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"c_compiler" => Some(match &self.c_compiler {
 				Some(c) => heap.alloc(c.clone()),
@@ -59,7 +59,7 @@ impl<'v> StarlarkValue<'v> for StarContext {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"c_compiler" | "cpp_compiler" => true,
@@ -96,14 +96,14 @@ impl fmt::Display for StarContextCompiler {
 
 #[starlark::values::starlark_value(type = "ContextCompiler")]
 impl<'v> StarlarkValue<'v> for StarContextCompiler {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"target_triple" => Some(heap.alloc(self.target_triple.clone())),
 			_ => None,
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"target_triple" => true,

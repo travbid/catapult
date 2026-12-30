@@ -50,20 +50,20 @@ impl fmt::Display for Context {
 	}
 }
 impl<'v> AllocValue<'v> for Context {
-	fn alloc_value(self, heap: &'v starlark::values::Heap) -> starlark::values::Value<'v> {
+	fn alloc_value(self, heap: starlark::values::Heap<'v>) -> starlark::values::Value<'v> {
 		heap.alloc_simple(self)
 	}
 }
 
 #[starlark::values::starlark_value(type = "Context")]
 impl<'v> StarlarkValue<'v> for Context {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"compiler_id" => Some(heap.alloc(self.compiler_id.clone())),
 			_ => None,
 		}
 	}
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		attribute == "compiler_id"
 	}
 
@@ -86,7 +86,7 @@ starlark_simple_value!(StdModuleNamespace);
 
 #[starlark::values::starlark_value(type = "StdModuleNamespace")]
 impl<'v> StarlarkValue<'v> for StdModuleNamespace {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		let std_mod = match attribute {
 			"std" => StdModule::Std,
 			"compat" => StdModule::Compat,
@@ -96,7 +96,7 @@ impl<'v> StarlarkValue<'v> for StdModuleNamespace {
 		Some(heap.alloc(StarImportedLibWrapper(lib)))
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		matches!(attribute, "std" | "compat")
 	}
 

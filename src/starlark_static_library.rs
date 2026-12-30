@@ -10,8 +10,8 @@ use starlark::{
 	environment::{
 		Methods, //
 		MethodsBuilder,
-		MethodsStatic,
 	},
+	methods_static,
 	starlark_module, //
 	starlark_simple_value,
 	values::{
@@ -187,15 +187,15 @@ impl fmt::Display for StarStaticLibWrapper {
 #[starlark::values::starlark_value(type = "StaticLibrary")]
 impl<'v> StarlarkValue<'v> for StarStaticLibWrapper {
 	fn get_methods() -> Option<&'static Methods> {
-		library_methods()
+		Some(LIBRARY_METHODS.methods())
 	}
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"include_dirs" => Some(heap.alloc(self.0.public_includes_recursive())),
 			_ => None,
 		}
 	}
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		attribute == "include_dirs"
 	}
 
@@ -209,12 +209,9 @@ starlark_simple_value!(StarStaticLibWrapper);
 
 #[starlark_module]
 fn library_methods_impl(builder: &mut MethodsBuilder) {
-	fn name<'v>(this: &'v StarStaticLibWrapper, heap: &'v Heap) -> anyhow::Result<StringValue<'v>> {
+	fn name<'v>(this: &'v StarStaticLibWrapper, heap: Heap<'v>) -> anyhow::Result<StringValue<'v>> {
 		Ok(heap.alloc_str(&format!(":{}", this.0.name)))
 	}
 }
 
-fn library_methods() -> Option<&'static Methods> {
-	static RES: MethodsStatic = MethodsStatic::new();
-	RES.methods(library_methods_impl)
-}
+methods_static!(LIBRARY_METHODS = library_methods_impl);

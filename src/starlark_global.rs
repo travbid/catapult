@@ -148,7 +148,7 @@ impl fmt::Display for StarGlobal {
 
 #[starlark::values::starlark_value(type = "Global")]
 impl<'v> StarlarkValue<'v> for StarGlobal {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"global_options" => Some(heap.alloc(self.global_options.clone())),
 			"package_options" => Some(heap.alloc(self.package_options.clone())),
@@ -157,7 +157,7 @@ impl<'v> StarlarkValue<'v> for StarGlobal {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"global_options" | "package_options" | "toolchain" => true,
@@ -206,7 +206,7 @@ impl fmt::Display for StarGlobalOptions {
 
 #[starlark::values::starlark_value(type = "GlobalOptions")]
 impl<'v> StarlarkValue<'v> for StarGlobalOptions {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"c_standard" => Some(match &self.c_standard {
 				Some(c) => heap.alloc(c.clone()),
@@ -224,7 +224,7 @@ impl<'v> StarlarkValue<'v> for StarGlobalOptions {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"c_standard" | "cpp_standard" | "position_independent_code" => true,
@@ -264,7 +264,7 @@ impl fmt::Display for StarPackageOptions {
 
 #[starlark::values::starlark_value(type = "PackageOptions")]
 impl<'v> StarlarkValue<'v> for StarPackageOptions {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match self.0.get(attribute) {
 			None => None,
 			Some(x) => match x {
@@ -276,7 +276,7 @@ impl<'v> StarlarkValue<'v> for StarPackageOptions {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		self.0.contains_key(attribute)
 	}
 
@@ -323,7 +323,7 @@ impl fmt::Display for StarToolchain {
 
 #[starlark::values::starlark_value(type = "Toolchain")]
 impl<'v> StarlarkValue<'v> for StarToolchain {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"c_compiler" => Some(match &self.c_compiler {
 				Some(c) => heap.alloc(c.clone()),
@@ -341,7 +341,7 @@ impl<'v> StarlarkValue<'v> for StarToolchain {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"c_compiler" | "cpp_compiler" | "nasm_assembler" => true,
@@ -384,7 +384,7 @@ impl fmt::Display for StarCompiler {
 
 #[starlark::values::starlark_value(type = "Compiler")]
 impl<'v> StarlarkValue<'v> for StarCompiler {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"id" => Some(heap.alloc(self.id.clone())),
 			"version" => Some(heap.alloc(self.version.clone())),
@@ -392,7 +392,7 @@ impl<'v> StarlarkValue<'v> for StarCompiler {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"id" | "version" => true,
@@ -431,7 +431,7 @@ impl fmt::Display for StarAssembler {
 
 #[starlark::values::starlark_value(type = "Assembler")]
 impl<'v> StarlarkValue<'v> for StarAssembler {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"id" => Some(heap.alloc(self.id.clone())),
 			"version" => Some(heap.alloc(self.version.clone())),
@@ -439,7 +439,7 @@ impl<'v> StarlarkValue<'v> for StarAssembler {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"id" | "version" => true,
@@ -496,7 +496,7 @@ impl fmt::Display for StarVersion {
 
 #[starlark::values::starlark_value(type = "Version")]
 impl<'v> StarlarkValue<'v> for StarVersion {
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		match attribute {
 			"str" => Some(heap.alloc(self.str.clone())),
 			"major" => Some(heap.alloc(self.major)),
@@ -507,7 +507,7 @@ impl<'v> StarlarkValue<'v> for StarVersion {
 		}
 	}
 
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		#[allow(clippy::match_like_matches_macro)]
 		match attribute {
 			"id" | "version" => true,

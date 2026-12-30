@@ -400,26 +400,27 @@ pub(crate) fn parse_module(
 	};
 	let project_writable = Arc::new(Mutex::new(StarProject::new(name, current_dir, deps.clone())));
 
-	let module = Module::new();
-	for dep_proj in deps {
-		let proj_value = module.heap().alloc(StarProject::clone(&dep_proj));
-		module.set(&dep_proj.name, proj_value);
-	}
-	{
-		let state = ProjectState { project: project_writable.clone() };
-		let mut eval = Evaluator::new(&module);
-		eval.extra = Some(&state);
-		eval.enable_static_typechecking(true);
-		// eval.enable_profile(&starlark::eval::ProfileMode::Typecheck)?;
-		let mut globals_builder = GlobalsBuilder::standard();
-		starlark::environment::LibraryExtension::Print.add(&mut globals_builder);
-		globals_builder.set("GLOBAL", StarGlobal::new(global_options, package_options, toolchain));
-		globals_builder.set("std", starlark_api::StdModuleNamespace);
-		starlark_api::build_api(&mut globals_builder);
-		let globals = globals_builder.build();
-		eval.eval_module(ast, &globals).map_err(|e| e.into_anyhow())?;
-	}
-	let frozen_module = module.freeze()?;
+	let frozen_module = Module::with_temp_heap(|module| -> Result<_, anyhow::Error> {
+		for dep_proj in deps {
+			let proj_value = module.heap().alloc(StarProject::clone(&dep_proj));
+			module.set(&dep_proj.name, proj_value);
+		}
+		{
+			let state = ProjectState { project: project_writable.clone() };
+			let mut eval = Evaluator::new(&module);
+			eval.extra = Some(&state);
+			eval.enable_static_typechecking(true);
+			// eval.enable_profile(&starlark::eval::ProfileMode::Typecheck)?;
+			let mut globals_builder = GlobalsBuilder::standard();
+			starlark::environment::LibraryExtension::Print.add(&mut globals_builder);
+			globals_builder.set("GLOBAL", StarGlobal::new(global_options, package_options, toolchain));
+			globals_builder.set("std", starlark_api::StdModuleNamespace);
+			starlark_api::build_api(&mut globals_builder);
+			let globals = globals_builder.build();
+			eval.eval_module(ast, &globals).map_err(|e| e.into_anyhow())?;
+		}
+		Ok(module.freeze()?)
+	})?;
 	let mut project = match project_writable.lock() {
 		Ok(x) => x.clone(),
 		Err(e) => return err_msg(format!("Could not lock project mutex: {e}")),
