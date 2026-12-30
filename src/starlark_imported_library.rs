@@ -1,6 +1,5 @@
 use core::fmt;
 use std::{
-	collections::HashMap,
 	path::Path,
 	sync::{Arc, Weak},
 };
@@ -40,7 +39,7 @@ impl StarLinkTarget for StarImportedLibrary {
 		_parent_path: &Path,
 		ptr: PtrLinkTarget,
 		link_map: &mut StarLinkTargetCache,
-		_gen_name_map: &HashMap<String, OwnedFrozenValue>,
+		_gen_funcs: &[OwnedFrozenValue],
 	) -> Result<LinkPtr, String> {
 		let link = LinkPtr::Imported(self.lib.clone());
 		link_map.insert(ptr, link.clone());
