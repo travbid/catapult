@@ -478,4 +478,36 @@ exe = add_executable(name = "app", sources = [], link = [lib, std.compat])
 		);
 		assert!(res.is_err());
 	}
+
+	#[test]
+	fn parse_module_validates_generator_vars() {
+		let parse = |code: &str| {
+			parse_module(
+				"gen_test".to_owned(),
+				Vec::new(),
+				&GlobalOptions::default(),
+				HashMap::new(),
+				&Toolchain::default(),
+				PathBuf::from("."),
+				code.to_owned(),
+			)
+		};
+
+		// Valid callback and explicit None both succeed.
+		let ok = parse(
+			r#"
+a = add_object_library(name = "a", sources = [], generator_vars = lambda ctx: generator_vars(sources = ["x.c"]))
+b = add_object_library(name = "b", sources = [], generator_vars = None)
+"#,
+		);
+		assert!(ok.is_ok(), "unexpected error: {:?}", ok.err());
+
+		// Non-callable value is rejected during build.catapult parsing.
+		assert!(parse(r#"a = add_object_library(name = "a", sources = [], generator_vars = "oops")"#).is_err());
+		// Wrong-arity callable is rejected during argument unpacking (StarlarkCallableChecked).
+		assert!(
+			parse(r#"a = add_object_library(name = "a", sources = [], generator_vars = lambda: generator_vars())"#)
+				.is_err()
+		);
+	}
 }

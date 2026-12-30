@@ -14,11 +14,14 @@ use starlark::{
 		StarlarkValue,
 		Value,
 		list::UnpackList,
+		none::NoneOr,
+		typing::StarlarkCallableChecked,
 	},
 };
 
 use crate::{
 	imported_library::{ImportedLibrary, StdModule},
+	starlark_context::StarContext,
 	starlark_executable::{StarExecutable, StarExecutableWrapper},
 	starlark_imported_library::{StarImportedLibWrapper, StarImportedLibrary},
 	starlark_interface_library::{StarIfaceLibWrapper, StarIfaceLibrary},
@@ -30,6 +33,8 @@ use crate::{
 };
 
 const GEN_PREFIX: &str = "__gen_";
+
+type GeneratorVarsCallable<'v> = StarlarkCallableChecked<'v, (StarContext,), StarGeneratorVars>;
 
 pub(super) fn err_msg<T>(msg: String) -> Result<T, anyhow::Error> {
 	Err(anyhow::Error::msg(msg))
@@ -147,7 +152,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 		#[starlark(default = Default::default())] defines_private: UnpackList<String>,
 		#[starlark(default = Default::default())] defines_public: UnpackList<String>,
 		#[starlark(default = Default::default())] link_flags_public: UnpackList<String>,
-		generator_vars: Option<Value<'v>>,
+		#[starlark(default = NoneOr::None)] generator_vars: NoneOr<GeneratorVarsCallable<'v>>,
 		eval: &mut Evaluator<'v, '_, '_>,
 	) -> anyhow::Result<StarStaticLibWrapper> {
 		let state = eval
@@ -184,7 +189,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 		#[starlark(default = Default::default())] defines_private: UnpackList<String>,
 		#[starlark(default = Default::default())] defines_public: UnpackList<String>,
 		#[starlark(default = Default::default())] link_flags_public: UnpackList<String>,
-		generator_vars: Option<Value<'v>>,
+		#[starlark(default = NoneOr::None)] generator_vars: NoneOr<GeneratorVarsCallable<'v>>,
 		eval: &mut Evaluator<'v, '_, '_>,
 	) -> anyhow::Result<StarObjLibWrapper> {
 		let state = eval
@@ -249,7 +254,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 		#[starlark(default = Default::default())] defines_private: UnpackList<String>,
 		#[starlark(default = Default::default())] defines_public: UnpackList<String>,
 		#[starlark(default = Default::default())] link_flags_public: UnpackList<String>,
-		generator_vars: Option<Value<'v>>,
+		#[starlark(default = NoneOr::None)] generator_vars: NoneOr<GeneratorVarsCallable<'v>>,
 		eval: &mut Evaluator<'v, '_, '_>,
 	) -> anyhow::Result<StarSharedLibWrapper> {
 		let state = eval
@@ -283,7 +288,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 		#[starlark(default = Default::default())] include_dirs: UnpackList<String>,
 		#[starlark(default = Default::default())] defines: UnpackList<String>,
 		#[starlark(default = Default::default())] link_flags: UnpackList<String>,
-		generator_vars: Option<Value<'v>>,
+		#[starlark(default = NoneOr::None)] generator_vars: NoneOr<GeneratorVarsCallable<'v>>,
 		eval: &mut Evaluator<'v, '_, '_>,
 	) -> anyhow::Result<StarExecutableWrapper> {
 		let state = eval
@@ -322,16 +327,13 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	}
 }
 
-fn generator_func<'module>(arg: Option<Value<'module>>, eval: &mut Evaluator<'module, '_, '_>) -> Option<String> {
-	match arg {
-		None => None,
-		Some(x) => {
-			if x.is_none() {
-				return None;
-			}
-			let id = String::from(GEN_PREFIX) + &uuid::Uuid::new_v4().to_string();
-			eval.module().set(&id, x);
-			Some(id)
-		}
-	}
+fn generator_func<'module>(
+	arg: NoneOr<GeneratorVarsCallable<'module>>,
+	eval: &mut Evaluator<'module, '_, '_>,
+) -> Option<String> {
+	arg.into_option().map(|callable| {
+		let id = String::from(GEN_PREFIX) + &uuid::Uuid::new_v4().to_string();
+		eval.module().set(&id, callable.0);
+		id
+	})
 }
