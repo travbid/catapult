@@ -18,7 +18,7 @@ const PROFILE: &str = "profile";
 const PACKAGE_OPTION: &str = "package-option";
 
 fn main() -> ExitCode {
-	env_logger::Builder::from_env(env_logger::Env::default().filter_or("CATAPULT_LOG", "off"))
+	env_logger::Builder::from_env(env_logger::Env::default().filter_or("CATAPULT_LOG", "warn"))
 		.format_timestamp(None)
 		.init();
 
