@@ -6,15 +6,18 @@ use starlark::{
 	environment::{GlobalsBuilder, Methods, MethodsBuilder},
 	eval::Evaluator,
 	methods_static, starlark_module, starlark_simple_value,
+	typing::Ty,
 	values::{
 		AllocValue, //
 		Heap,
 		NoSerialize,
 		ProvidesStaticType,
 		StarlarkValue,
+		UnpackValue,
 		Value,
 		list::UnpackList,
 		none::NoneOr,
+		type_repr::StarlarkTypeRepr,
 		typing::StarlarkCallableChecked,
 	},
 };
@@ -35,10 +38,6 @@ use crate::{
 const GEN_PREFIX: &str = "__gen_";
 
 type GeneratorVarsCallable<'v> = StarlarkCallableChecked<'v, (StarContext,), StarGeneratorVars>;
-
-pub(super) fn err_msg<T>(msg: String) -> Result<T, anyhow::Error> {
-	Err(anyhow::Error::msg(msg))
-}
 
 #[derive(ProvidesStaticType)]
 pub(crate) struct ProjectState {
@@ -115,34 +114,44 @@ impl<'v> StarlarkValue<'v> for StdModuleNamespace {
 	}
 }
 
-fn get_link_targets(links: Vec<Value>) -> Result<Vec<Arc<dyn StarLinkTarget>>, anyhow::Error> {
-	let mut link_targets = Vec::<Arc<dyn StarLinkTarget>>::with_capacity(links.len());
-	for link in links {
-		match link.get_type() {
-			"InterfaceLibrary" => match StarIfaceLibWrapper::from_value(link) {
-				Some(x) => link_targets.push(x.0.clone()),
-				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
-			},
-			"StaticLibrary" => match StarStaticLibWrapper::from_value(link) {
-				Some(x) => link_targets.push(x.0.clone()),
-				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
-			},
-			"SharedLibrary" => match StarSharedLibWrapper::from_value(link) {
-				Some(x) => link_targets.push(x.0.clone()),
-				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
-			},
-			"ObjectLibrary" => match StarObjLibWrapper::from_value(link) {
-				Some(x) => link_targets.push(x.0.clone()),
-				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
-			},
-			"ImportedLibrary" => match StarImportedLibWrapper::from_value(link) {
-				Some(x) => link_targets.push(x.0.clone()),
-				None => return err_msg(format!("Could not unpack \"link\" {}", link.get_type())),
-			},
-			_ => return err_msg(format!("Could not match link {}: {}", link.to_str(), link.get_type())),
+struct LinkTargetArg(Arc<dyn StarLinkTarget>);
+
+impl StarlarkTypeRepr for LinkTargetArg {
+	type Canonical = Self;
+
+	fn starlark_type_repr() -> Ty {
+		Ty::unions(vec![
+			StarIfaceLibWrapper::starlark_type_repr(),
+			StarStaticLibWrapper::starlark_type_repr(),
+			StarSharedLibWrapper::starlark_type_repr(),
+			StarObjLibWrapper::starlark_type_repr(),
+			StarImportedLibWrapper::starlark_type_repr(),
+		])
+	}
+}
+
+impl<'v> UnpackValue<'v> for LinkTargetArg {
+	type Error = std::convert::Infallible;
+
+	fn unpack_value_impl(value: Value<'v>) -> Result<Option<Self>, Self::Error> {
+		if let Some(x) = StarIfaceLibWrapper::from_value(value) {
+			Ok(Some(Self(x.0.clone())))
+		} else if let Some(x) = StarStaticLibWrapper::from_value(value) {
+			Ok(Some(Self(x.0.clone())))
+		} else if let Some(x) = StarSharedLibWrapper::from_value(value) {
+			Ok(Some(Self(x.0.clone())))
+		} else if let Some(x) = StarObjLibWrapper::from_value(value) {
+			Ok(Some(Self(x.0.clone())))
+		} else if let Some(x) = StarImportedLibWrapper::from_value(value) {
+			Ok(Some(Self(x.0.clone())))
+		} else {
+			Ok(None)
 		}
 	}
-	Ok(link_targets)
+}
+
+fn into_link_targets(links: UnpackList<LinkTargetArg>) -> Vec<Arc<dyn StarLinkTarget>> {
+	links.items.into_iter().map(|x| x.0).collect()
 }
 
 #[starlark::starlark_module]
@@ -150,8 +159,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	fn add_static_library<'v>(
 		name: String,
 		sources: UnpackList<String>,
-		#[starlark(default = Default::default())] link_private: UnpackList<Value<'v>>,
-		#[starlark(default = Default::default())] link_public: UnpackList<Value<'v>>,
+		#[starlark(default = Default::default())] link_private: UnpackList<LinkTargetArg>,
+		#[starlark(default = Default::default())] link_public: UnpackList<LinkTargetArg>,
 		#[starlark(default = Default::default())] include_dirs_private: UnpackList<String>,
 		#[starlark(default = Default::default())] include_dirs_public: UnpackList<String>,
 		#[starlark(default = Default::default())] defines_private: UnpackList<String>,
@@ -169,8 +178,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			parent_project: Arc::downgrade(&state.project),
 			name,
 			sources: sources.items,
-			link_private: get_link_targets(link_private.items)?,
-			link_public: get_link_targets(link_public.items)?,
+			link_private: into_link_targets(link_private),
+			link_public: into_link_targets(link_public),
 			include_dirs_private: include_dirs_private.items,
 			include_dirs_public: include_dirs_public.items,
 			defines_private: defines_private.items,
@@ -187,8 +196,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	fn add_object_library<'v>(
 		name: String,
 		sources: UnpackList<String>,
-		#[starlark(default = Default::default())] link_private: UnpackList<Value<'v>>,
-		#[starlark(default = Default::default())] link_public: UnpackList<Value<'v>>,
+		#[starlark(default = Default::default())] link_private: UnpackList<LinkTargetArg>,
+		#[starlark(default = Default::default())] link_public: UnpackList<LinkTargetArg>,
 		#[starlark(default = Default::default())] include_dirs_private: UnpackList<String>,
 		#[starlark(default = Default::default())] include_dirs_public: UnpackList<String>,
 		#[starlark(default = Default::default())] defines_private: UnpackList<String>,
@@ -206,8 +215,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			parent_project: Arc::downgrade(&state.project),
 			name,
 			sources: sources.items,
-			link_private: get_link_targets(link_private.items)?,
-			link_public: get_link_targets(link_public.items)?,
+			link_private: into_link_targets(link_private),
+			link_public: into_link_targets(link_public),
 			include_dirs_private: include_dirs_private.items,
 			include_dirs_public: include_dirs_public.items,
 			defines_private: defines_private.items,
@@ -223,7 +232,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 
 	fn add_interface_library<'v>(
 		name: String,
-		#[starlark(default = Default::default())] link: UnpackList<Value<'v>>,
+		#[starlark(default = Default::default())] link: UnpackList<LinkTargetArg>,
 		#[starlark(default = Default::default())] include_dirs: UnpackList<String>,
 		#[starlark(default = Default::default())] defines: UnpackList<String>,
 		#[starlark(default = Default::default())] link_flags: UnpackList<String>,
@@ -238,7 +247,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 		let lib = Arc::new(StarIfaceLibrary {
 			parent_project: Arc::downgrade(&state.project),
 			name,
-			links: get_link_targets(link.items)?,
+			links: into_link_targets(link),
 			include_dirs: include_dirs.items,
 			defines: defines.items,
 			link_flags: link_flags.items,
@@ -252,8 +261,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	fn add_shared_library<'v>(
 		name: String,
 		sources: UnpackList<String>,
-		#[starlark(default = Default::default())] link_private: UnpackList<Value<'v>>,
-		#[starlark(default = Default::default())] link_public: UnpackList<Value<'v>>,
+		#[starlark(default = Default::default())] link_private: UnpackList<LinkTargetArg>,
+		#[starlark(default = Default::default())] link_public: UnpackList<LinkTargetArg>,
 		#[starlark(default = Default::default())] include_dirs_private: UnpackList<String>,
 		#[starlark(default = Default::default())] include_dirs_public: UnpackList<String>,
 		#[starlark(default = Default::default())] defines_private: UnpackList<String>,
@@ -271,8 +280,8 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			parent_project: Arc::downgrade(&state.project),
 			name,
 			sources: sources.items,
-			link_private: get_link_targets(link_private.items)?,
-			link_public: get_link_targets(link_public.items)?,
+			link_private: into_link_targets(link_private),
+			link_public: into_link_targets(link_public),
 			include_dirs_private: include_dirs_private.items,
 			include_dirs_public: include_dirs_public.items,
 			defines_private: defines_private.items,
@@ -289,7 +298,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 	fn add_executable<'v>(
 		name: String,
 		sources: UnpackList<String>,
-		#[starlark(default = Default::default())] link: UnpackList<Value<'v>>,
+		#[starlark(default = Default::default())] link: UnpackList<LinkTargetArg>,
 		#[starlark(default = Default::default())] include_dirs: UnpackList<String>,
 		#[starlark(default = Default::default())] defines: UnpackList<String>,
 		#[starlark(default = Default::default())] link_flags: UnpackList<String>,
@@ -305,7 +314,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			parent_project: Arc::downgrade(&state.project),
 			name,
 			sources: sources.items,
-			links: get_link_targets(link.items)?,
+			links: into_link_targets(link),
 			include_dirs: include_dirs.items,
 			defines: defines.items,
 			link_flags: link_flags.items,
