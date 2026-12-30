@@ -21,7 +21,6 @@ use starlark::{
 		ProvidesStaticType,
 		StarlarkValue,
 		StringValue,
-		Value,
 	},
 };
 
@@ -122,6 +121,11 @@ fn executable_methods_impl(builder: &mut MethodsBuilder) {
 	fn name<'v>(this: &'v StarExecutableWrapper, heap: Heap<'v>) -> anyhow::Result<StringValue<'v>> {
 		Ok(heap.alloc_str(&format!(":{}", this.0.name)))
 	}
+
+	#[starlark(attribute)]
+	fn include_dirs(this: &StarExecutableWrapper) -> anyhow::Result<Vec<String>> {
+		Ok(this.0.include_dirs.clone())
+	}
 }
 
 methods_static!(EXECUTABLE_METHODS = executable_methods_impl);
@@ -139,22 +143,6 @@ impl fmt::Display for StarExecutableWrapper {
 impl<'v> StarlarkValue<'v> for StarExecutableWrapper {
 	fn get_methods() -> Option<&'static Methods> {
 		Some(EXECUTABLE_METHODS.methods())
-	}
-
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"include_dirs" => Some(heap.alloc(self.0.include_dirs.clone())),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		attribute == "include_dirs"
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["include_dirs".to_owned()];
-		attrs
 	}
 }
 

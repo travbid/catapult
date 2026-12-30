@@ -515,4 +515,63 @@ b = add_object_library(name = "b", sources = [], generator_vars = None)
 				.is_err()
 		);
 	}
+
+	#[test]
+	fn parse_module_exposes_global_and_context_attributes() {
+		let mut pkg_opts = HashMap::new();
+		pkg_opts.insert("flag".to_owned(), PkgOpt::Bool(true));
+		let toolchain = Toolchain {
+			c_compiler: Some(toolchain::compiler::test_clang("x86_64-unknown-linux-gnu")),
+			..Toolchain::default()
+		};
+		let star_proj = parse_module(
+			"attr_test".to_owned(),
+			Vec::new(),
+			&GlobalOptions {
+				c_standard: Some("17".to_owned()),
+				cpp_standard: Some("20".to_owned()),
+				position_independent_code: Some(true),
+			},
+			pkg_opts,
+			&toolchain,
+			PathBuf::from("."),
+			r#"
+def check():
+    if GLOBAL.global_options.c_standard != "17":
+        fail("bad c_standard")
+    if not GLOBAL.package_options.flag:
+        fail("bad package option")
+    if GLOBAL.toolchain.cpp_compiler != None:
+        fail("expected None cpp_compiler")
+    c = GLOBAL.toolchain.c_compiler
+    if c.id != "clang":
+        fail("bad compiler id")
+    if (c.version.str, c.version.major, c.version.minor, c.version.patch, c.version.revision) != ("20.0.0", 20, 0, 0, ""):
+        fail("bad compiler version")
+    if sorted(dir(c.version)) != ["major", "minor", "patch", "revision", "str"]:
+        fail("bad version dir")
+    lib = add_static_library(
+        name = "lib",
+        sources = [],
+        include_dirs_private = ["inc"],
+        generator_vars = lambda ctx: generator_vars(sources = [ctx.c_compiler.target_triple]),
+    )
+    if lib.include_dirs != ["inc"]:
+        fail("bad include_dirs")
+check()
+"#
+			.to_owned(),
+		)
+		.unwrap();
+		let project = star_proj.into_project().unwrap();
+		let LinkPtr::Static(lib) = &project.link_targets[0] else {
+			panic!("expected static library");
+		};
+		let ctx = starlark_context::StarContext {
+			c_compiler: Some(starlark_context::StarContextCompiler { target_triple: "x86_64-linux".to_owned() }),
+			cpp_compiler: None,
+		};
+		let vars = starlark_generator::eval_vars(lib.generator_vars.as_ref().unwrap(), ctx, "lib").unwrap();
+		assert_eq!(vars.sources, vec!["x86_64-linux"]);
+	}
 }
