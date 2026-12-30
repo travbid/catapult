@@ -1,6 +1,6 @@
 [package]
 name = "ctplt"
-version = "0.0.1"
+version = "0.0.2"
 description = "A package manager + build system for C and C++"
 homepage = "http://catapult-build.com"
 repository = "https://github.com/travbid/catapult"
