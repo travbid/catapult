@@ -508,16 +508,17 @@ impl<'v> StarlarkValue<'v> for StarVersion {
 	}
 
 	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"id" | "version" => true,
-			_ => false,
-		}
+		matches!(attribute, "str" | "major" | "minor" | "patch" | "revision")
 	}
 
 	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["id".to_owned(), "version".to_owned()];
-		attrs
+		vec![
+			"str".to_owned(),
+			"major".to_owned(),
+			"minor".to_owned(),
+			"patch".to_owned(),
+			"revision".to_owned(),
+		]
 	}
 }
 
