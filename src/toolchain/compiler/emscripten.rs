@@ -1,6 +1,6 @@
 use crate::imported_library::ImportedModuleUnit;
 
-use super::{Compiler, CppModulesCapability, ExeLinker};
+use super::{Compiler, CppModulesCapability, ExeLinker, ScanDepsOutput, clang};
 
 pub(crate) struct Emscripten {
 	pub(super) cmd: Vec<String>,
@@ -54,19 +54,27 @@ impl Compiler for Emscripten {
 	}
 
 	fn position_independent_code_flag(&self) -> Option<String> {
-		None
+		// Static libraries must be compiled with `-fPIC` so `wasm-ld` can link them into
+		// Emscripten `-shared` side modules without non-PIC relocation errors.
+		Some("-fPIC".to_owned())
 	}
 
 	fn position_independent_executable_flag(&self) -> Option<String> {
-		None
+		// Emscripten uses `-fPIC` (rather than `-fPIE`) for `MAIN_MODULE` executables so
+		// `em++` injects `-fvisibility=default`. Passing `-fPIC` also enables `+mutable-globals`,
+		// matching `.pcm` files built for libraries when `position_independent_code` is enabled.
+		Some("-fPIC".to_owned())
 	}
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
-		None
+		// `emscan-deps` parses arguments through Emscripten's driver, which joins `-o $out`
+		// into `-o$out` that `clang-scan-deps` rejects. Redirecting stdout to `$out` avoids
+		// that rewriting.
+		Some(clang::cpp_modules_capability(ScanDepsOutput::Stdout))
 	}
 
-	fn std_module_sources(&self, _compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
-		Ok(None)
+	fn std_module_sources(&self, compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
+		clang::std_module_sources(&self.cmd, compile_opts)
 	}
 }
 

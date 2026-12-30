@@ -14,10 +14,15 @@ const GCC_ID: &str = "gcc version ";
 const NASM_ID: &str = "NASM version ";
 const TARGET_PREFIX: &str = "Target: ";
 
+pub(crate) enum ScanDepsOutput {
+	Flag(String),
+	Stdout,
+}
+
 pub(crate) enum ScanDeps {
 	External {
 		driver_args: Vec<String>,
-		output_flag: String,
+		output: ScanDepsOutput,
 	},
 	Integrated {
 		args: Vec<String>,
@@ -331,6 +336,15 @@ pub(crate) fn test_gcc(version: &str, target: &str) -> Box<gcc::Gcc> {
 		cmd: vec!["g++".to_owned()],
 		version: version.to_owned(),
 		target: target.to_owned(),
+	})
+}
+
+#[cfg(test)]
+pub(crate) fn test_emscripten() -> Box<emscripten::Emscripten> {
+	Box::new(emscripten::Emscripten {
+		cmd: vec!["em++".to_owned()],
+		version: "4.0.0".to_owned(),
+		target: "wasm32-unknown-emscripten".to_owned(),
 	})
 }
 
