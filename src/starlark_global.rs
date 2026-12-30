@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use allocative::Allocative;
 use serde::Deserialize;
 use starlark::{
-	starlark_simple_value,
+	environment::{Methods, MethodsBuilder},
+	methods_static, starlark_module, starlark_simple_value,
 	values::{
 		AllocValue,
 		Heap, //
@@ -12,6 +13,7 @@ use starlark::{
 		ProvidesStaticType,
 		StarlarkValue,
 		Value,
+		none::NoneOr,
 	},
 };
 
@@ -146,32 +148,30 @@ impl fmt::Display for StarGlobal {
 	}
 }
 
+#[starlark_module]
+fn global_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn global_options(this: &StarGlobal) -> anyhow::Result<StarGlobalOptions> {
+		Ok(this.global_options.clone())
+	}
+
+	#[starlark(attribute)]
+	fn package_options(this: &StarGlobal) -> anyhow::Result<StarPackageOptions> {
+		Ok(this.package_options.clone())
+	}
+
+	#[starlark(attribute)]
+	fn toolchain(this: &StarGlobal) -> anyhow::Result<StarToolchain> {
+		Ok(this.toolchain.clone())
+	}
+}
+
+methods_static!(GLOBAL_METHODS = global_methods);
+
 #[starlark::values::starlark_value(type = "Global")]
 impl<'v> StarlarkValue<'v> for StarGlobal {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"global_options" => Some(heap.alloc(self.global_options.clone())),
-			"package_options" => Some(heap.alloc(self.package_options.clone())),
-			"toolchain" => Some(heap.alloc(self.toolchain.clone())),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"global_options" | "package_options" | "toolchain" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec![
-			"global_options".to_owned(),
-			"package_options".to_owned(),
-			"toolchain".to_owned(),
-		];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(GLOBAL_METHODS.methods())
 	}
 }
 
@@ -204,41 +204,30 @@ impl fmt::Display for StarGlobalOptions {
 	}
 }
 
+#[starlark_module]
+fn global_options_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn c_standard(this: &StarGlobalOptions) -> anyhow::Result<NoneOr<String>> {
+		Ok(NoneOr::from_option(this.c_standard.clone()))
+	}
+
+	#[starlark(attribute)]
+	fn cpp_standard(this: &StarGlobalOptions) -> anyhow::Result<NoneOr<String>> {
+		Ok(NoneOr::from_option(this.cpp_standard.clone()))
+	}
+
+	#[starlark(attribute)]
+	fn position_independent_code(this: &StarGlobalOptions) -> anyhow::Result<NoneOr<bool>> {
+		Ok(NoneOr::from_option(this.position_independent_code))
+	}
+}
+
+methods_static!(GLOBAL_OPTIONS_METHODS = global_options_methods);
+
 #[starlark::values::starlark_value(type = "GlobalOptions")]
 impl<'v> StarlarkValue<'v> for StarGlobalOptions {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"c_standard" => Some(match &self.c_standard {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			"cpp_standard" => Some(match &self.cpp_standard {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			"position_independent_code" => Some(match self.position_independent_code {
-				Some(c) => heap.alloc(c),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"c_standard" | "cpp_standard" | "position_independent_code" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec![
-			"c_standard".to_owned(),
-			"cpp_standard".to_owned(),
-			"position_independent_code".to_owned(),
-		];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(GLOBAL_OPTIONS_METHODS.methods())
 	}
 }
 
@@ -321,41 +310,30 @@ impl fmt::Display for StarToolchain {
 	}
 }
 
+#[starlark_module]
+fn toolchain_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn c_compiler(this: &StarToolchain) -> anyhow::Result<NoneOr<StarCompiler>> {
+		Ok(NoneOr::from_option(this.c_compiler.clone()))
+	}
+
+	#[starlark(attribute)]
+	fn cpp_compiler(this: &StarToolchain) -> anyhow::Result<NoneOr<StarCompiler>> {
+		Ok(NoneOr::from_option(this.cpp_compiler.clone()))
+	}
+
+	#[starlark(attribute)]
+	fn nasm_assembler(this: &StarToolchain) -> anyhow::Result<NoneOr<StarAssembler>> {
+		Ok(NoneOr::from_option(this.nasm_assembler.clone()))
+	}
+}
+
+methods_static!(TOOLCHAIN_METHODS = toolchain_methods);
+
 #[starlark::values::starlark_value(type = "Toolchain")]
 impl<'v> StarlarkValue<'v> for StarToolchain {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"c_compiler" => Some(match &self.c_compiler {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			"cpp_compiler" => Some(match &self.cpp_compiler {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			"nasm_assembler" => Some(match &self.nasm_assembler {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"c_compiler" | "cpp_compiler" | "nasm_assembler" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec![
-			"c_compiler".to_owned(),
-			"cpp_compiler".to_owned(),
-			"nasm_assembler".to_owned(),
-		];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(TOOLCHAIN_METHODS.methods())
 	}
 }
 
@@ -382,27 +360,25 @@ impl fmt::Display for StarCompiler {
 	}
 }
 
+#[starlark_module]
+fn compiler_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn id(this: &StarCompiler) -> anyhow::Result<String> {
+		Ok(this.id.clone())
+	}
+
+	#[starlark(attribute)]
+	fn version(this: &StarCompiler) -> anyhow::Result<StarVersion> {
+		Ok(this.version.clone())
+	}
+}
+
+methods_static!(COMPILER_METHODS = compiler_methods);
+
 #[starlark::values::starlark_value(type = "Compiler")]
 impl<'v> StarlarkValue<'v> for StarCompiler {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"id" => Some(heap.alloc(self.id.clone())),
-			"version" => Some(heap.alloc(self.version.clone())),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"id" | "version" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["id".to_owned(), "version".to_owned()];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(COMPILER_METHODS.methods())
 	}
 }
 
@@ -429,27 +405,25 @@ impl fmt::Display for StarAssembler {
 	}
 }
 
+#[starlark_module]
+fn assembler_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn id(this: &StarAssembler) -> anyhow::Result<String> {
+		Ok(this.id.clone())
+	}
+
+	#[starlark(attribute)]
+	fn version(this: &StarAssembler) -> anyhow::Result<StarVersion> {
+		Ok(this.version.clone())
+	}
+}
+
+methods_static!(ASSEMBLER_METHODS = assembler_methods);
+
 #[starlark::values::starlark_value(type = "Assembler")]
 impl<'v> StarlarkValue<'v> for StarAssembler {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"id" => Some(heap.alloc(self.id.clone())),
-			"version" => Some(heap.alloc(self.version.clone())),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"id" | "version" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["id".to_owned(), "version".to_owned()];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(ASSEMBLER_METHODS.methods())
 	}
 }
 
@@ -494,31 +468,40 @@ impl fmt::Display for StarVersion {
 	}
 }
 
+#[starlark_module]
+fn version_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn str(this: &StarVersion) -> anyhow::Result<String> {
+		Ok(this.str.clone())
+	}
+
+	#[starlark(attribute)]
+	fn major(this: &StarVersion) -> anyhow::Result<u32> {
+		Ok(this.major)
+	}
+
+	#[starlark(attribute)]
+	fn minor(this: &StarVersion) -> anyhow::Result<u32> {
+		Ok(this.minor)
+	}
+
+	#[starlark(attribute)]
+	fn patch(this: &StarVersion) -> anyhow::Result<u32> {
+		Ok(this.patch)
+	}
+
+	#[starlark(attribute)]
+	fn revision(this: &StarVersion) -> anyhow::Result<String> {
+		Ok(this.revision.clone())
+	}
+}
+
+methods_static!(VERSION_METHODS = version_methods);
+
 #[starlark::values::starlark_value(type = "Version")]
 impl<'v> StarlarkValue<'v> for StarVersion {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"str" => Some(heap.alloc(self.str.clone())),
-			"major" => Some(heap.alloc(self.major)),
-			"minor" => Some(heap.alloc(self.minor)),
-			"patch" => Some(heap.alloc(self.patch)),
-			"revision" => Some(heap.alloc(self.revision.clone())),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		matches!(attribute, "str" | "major" | "minor" | "patch" | "revision")
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		vec![
-			"str".to_owned(),
-			"major".to_owned(),
-			"minor".to_owned(),
-			"patch".to_owned(),
-			"revision".to_owned(),
-		]
+	fn get_methods() -> Option<&'static Methods> {
+		Some(VERSION_METHODS.methods())
 	}
 }
 

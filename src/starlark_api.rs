@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use allocative::Allocative;
 use starlark::{
-	environment::GlobalsBuilder,
+	environment::{GlobalsBuilder, Methods, MethodsBuilder},
 	eval::Evaluator,
-	starlark_simple_value,
+	methods_static, starlark_module, starlark_simple_value,
 	values::{
 		AllocValue, //
 		Heap,
@@ -89,24 +89,29 @@ impl fmt::Display for StdModuleNamespace {
 
 starlark_simple_value!(StdModuleNamespace);
 
+#[starlark_module]
+fn std_module_namespace_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn std(this: &StdModuleNamespace) -> anyhow::Result<StarImportedLibWrapper> {
+		let _ = this;
+		let lib = Arc::new(StarImportedLibrary { lib: ImportedLibrary::std_target(StdModule::Std) });
+		Ok(StarImportedLibWrapper(lib))
+	}
+
+	#[starlark(attribute)]
+	fn compat(this: &StdModuleNamespace) -> anyhow::Result<StarImportedLibWrapper> {
+		let _ = this;
+		let lib = Arc::new(StarImportedLibrary { lib: ImportedLibrary::std_target(StdModule::Compat) });
+		Ok(StarImportedLibWrapper(lib))
+	}
+}
+
+methods_static!(STD_MODULE_NAMESPACE_METHODS = std_module_namespace_methods);
+
 #[starlark::values::starlark_value(type = "StdModuleNamespace")]
 impl<'v> StarlarkValue<'v> for StdModuleNamespace {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		let std_mod = match attribute {
-			"std" => StdModule::Std,
-			"compat" => StdModule::Compat,
-			_ => return None,
-		};
-		let lib = Arc::new(StarImportedLibrary { lib: ImportedLibrary::std_target(std_mod) });
-		Some(heap.alloc(StarImportedLibWrapper(lib)))
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		matches!(attribute, "std" | "compat")
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		vec!["std".to_owned(), "compat".to_owned()]
+	fn get_methods() -> Option<&'static Methods> {
+		Some(STD_MODULE_NAMESPACE_METHODS.methods())
 	}
 }
 

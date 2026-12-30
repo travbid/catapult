@@ -2,13 +2,13 @@ use core::fmt;
 
 use allocative::Allocative;
 use starlark::{
-	starlark_simple_value,
+	environment::{Methods, MethodsBuilder},
+	methods_static, starlark_module, starlark_simple_value,
 	values::{
-		Heap, //
-		NoSerialize,
+		NoSerialize, //
 		ProvidesStaticType,
 		StarlarkValue,
-		Value,
+		none::NoneOr,
 	},
 };
 
@@ -43,33 +43,25 @@ impl fmt::Display for StarContext {
 	}
 }
 
+#[starlark_module]
+fn context_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn c_compiler(this: &StarContext) -> anyhow::Result<NoneOr<StarContextCompiler>> {
+		Ok(NoneOr::from_option(this.c_compiler.clone()))
+	}
+
+	#[starlark(attribute)]
+	fn cpp_compiler(this: &StarContext) -> anyhow::Result<NoneOr<StarContextCompiler>> {
+		Ok(NoneOr::from_option(this.cpp_compiler.clone()))
+	}
+}
+
+methods_static!(CONTEXT_METHODS = context_methods);
+
 #[starlark::values::starlark_value(type = "Context")]
 impl<'v> StarlarkValue<'v> for StarContext {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"c_compiler" => Some(match &self.c_compiler {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			"cpp_compiler" => Some(match &self.cpp_compiler {
-				Some(c) => heap.alloc(c.clone()),
-				None => heap.alloc(starlark::values::none::NoneType),
-			}),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"c_compiler" | "cpp_compiler" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["c_compiler".to_owned(), "cpp_compiler".to_owned()];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(CONTEXT_METHODS.methods())
 	}
 }
 
@@ -94,26 +86,20 @@ impl fmt::Display for StarContextCompiler {
 	}
 }
 
+#[starlark_module]
+fn context_compiler_methods(builder: &mut MethodsBuilder) {
+	#[starlark(attribute)]
+	fn target_triple(this: &StarContextCompiler) -> anyhow::Result<String> {
+		Ok(this.target_triple.clone())
+	}
+}
+
+methods_static!(CONTEXT_COMPILER_METHODS = context_compiler_methods);
+
 #[starlark::values::starlark_value(type = "ContextCompiler")]
 impl<'v> StarlarkValue<'v> for StarContextCompiler {
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"target_triple" => Some(heap.alloc(self.target_triple.clone())),
-			_ => None,
-		}
-	}
-
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		#[allow(clippy::match_like_matches_macro)]
-		match attribute {
-			"target_triple" => true,
-			_ => false,
-		}
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["target_triple".to_owned()];
-		attrs
+	fn get_methods() -> Option<&'static Methods> {
+		Some(CONTEXT_COMPILER_METHODS.methods())
 	}
 }
 

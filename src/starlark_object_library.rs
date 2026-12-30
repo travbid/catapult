@@ -190,20 +190,6 @@ impl<'v> StarlarkValue<'v> for StarObjLibWrapper {
 	fn get_methods() -> Option<&'static Methods> {
 		Some(LIBRARY_METHODS.methods())
 	}
-	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
-		match attribute {
-			"include_dirs" => Some(heap.alloc(self.0.public_includes_recursive())),
-			_ => None,
-		}
-	}
-	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
-		attribute == "include_dirs"
-	}
-
-	fn dir_attr(&self) -> Vec<String> {
-		let attrs = vec!["include_dirs".to_owned()];
-		attrs
-	}
 }
 
 starlark_simple_value!(StarObjLibWrapper);
@@ -212,6 +198,11 @@ starlark_simple_value!(StarObjLibWrapper);
 fn library_methods_impl(builder: &mut MethodsBuilder) {
 	fn name<'v>(this: &'v StarObjLibWrapper, heap: Heap<'v>) -> anyhow::Result<StringValue<'v>> {
 		Ok(heap.alloc_str(&format!(":{}", this.0.name)))
+	}
+
+	#[starlark(attribute)]
+	fn include_dirs(this: &StarObjLibWrapper) -> anyhow::Result<Vec<String>> {
+		Ok(this.0.public_includes_recursive())
 	}
 }
 
