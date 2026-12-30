@@ -10,8 +10,8 @@ use starlark::{
 	environment::{
 		Methods, //
 		MethodsBuilder,
-		MethodsStatic,
 	},
+	methods_static,
 	starlark_module, //
 	starlark_simple_value,
 	values::{
@@ -56,17 +56,14 @@ impl fmt::Display for StarProject {
 #[starlark_module]
 fn project_methods_impl(builder: &mut MethodsBuilder) {}
 
-fn project_methods() -> Option<&'static Methods> {
-	static RES: MethodsStatic = MethodsStatic::new();
-	RES.methods(project_methods_impl)
-}
+methods_static!(PROJECT_METHODS = project_methods_impl);
 
 #[starlark::values::starlark_value(type = "Project")]
 impl<'v> StarlarkValue<'v> for StarProject {
 	fn get_methods() -> Option<&'static Methods> {
-		project_methods()
+		Some(PROJECT_METHODS.methods())
 	}
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		for link_target in &self.link_targets {
 			if link_target.name() == attribute {
 				let value = match link_target {
@@ -80,7 +77,7 @@ impl<'v> StarlarkValue<'v> for StarProject {
 		}
 		None
 	}
-	fn has_attr(&self, attribute: &str, _: &'v Heap) -> bool {
+	fn has_attr(&self, attribute: &str, _: Heap<'v>) -> bool {
 		self.link_targets.iter().any(|x| x.name() == attribute)
 	}
 

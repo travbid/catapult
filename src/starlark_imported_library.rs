@@ -7,8 +7,8 @@ use std::{
 
 use allocative::Allocative;
 use starlark::{
-	environment::{Methods, MethodsBuilder, MethodsStatic},
-	starlark_module, starlark_simple_value,
+	environment::{Methods, MethodsBuilder},
+	methods_static, starlark_module, starlark_simple_value,
 	values::{Heap, NoSerialize, OwnedFrozenValue, ProvidesStaticType, StarlarkValue, StringValue},
 };
 
@@ -68,16 +68,17 @@ impl fmt::Display for StarImportedLibWrapper {
 #[starlark::values::starlark_value(type = "ImportedLibrary")]
 impl<'v> StarlarkValue<'v> for StarImportedLibWrapper {
 	fn get_methods() -> Option<&'static Methods> {
-		static RES: MethodsStatic = MethodsStatic::new();
-		RES.methods(imported_library_methods_impl)
+		Some(IMPORTED_LIBRARY_METHODS.methods())
 	}
 }
 
 #[starlark_module]
 fn imported_library_methods_impl(builder: &mut MethodsBuilder) {
-	fn name<'v>(this: &'v StarImportedLibWrapper, heap: &'v Heap) -> anyhow::Result<StringValue<'v>> {
+	fn name<'v>(this: &'v StarImportedLibWrapper, heap: Heap<'v>) -> anyhow::Result<StringValue<'v>> {
 		Ok(heap.alloc_str(&format!(":{}", this.0.lib.name)))
 	}
 }
+
+methods_static!(IMPORTED_LIBRARY_METHODS = imported_library_methods_impl);
 
 starlark_simple_value!(StarImportedLibWrapper);
