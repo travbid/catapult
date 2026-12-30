@@ -49,6 +49,7 @@ use starlark::{
 		Dialect,
 		DialectTypes,
 	},
+	values::list::ListRef,
 };
 use tar::Archive;
 
@@ -432,11 +433,21 @@ pub(crate) fn parse_module(
 		Ok(x) => x.clone(),
 		Err(e) => return err_msg(format!("Could not lock project mutex: {e}")),
 	};
-	project.generator_names = frozen_module
-		.names()
-		.filter(|name| name.as_str().starts_with("__gen_"))
-		.map(|name| (name.as_str().to_string(), frozen_module.get(name.as_str()).unwrap()))
-		.collect();
+	project.generator_funcs = match frozen_module.owned_extra_value() {
+		Some(extra) => {
+			let list = ListRef::from_value(extra.value())
+				.ok_or_else(|| anyhow!("Unexpected extra value type in frozen module: {}", extra.value().get_type()))?;
+			list.iter()
+				.map(|v| {
+					let fv = v
+						.unpack_frozen()
+						.ok_or_else(|| anyhow!("Generator function in frozen module was not frozen"))?;
+					Ok(extra.map(|_| fv))
+				})
+				.collect::<Result<Vec<_>, anyhow::Error>>()?
+		}
+		None => Vec::new(),
+	};
 	Ok(project)
 }
 
@@ -577,5 +588,71 @@ check()
 		};
 		let vars = starlark_generator::eval_vars(lib.generator_vars.as_ref().unwrap(), ctx, "lib").unwrap();
 		assert_eq!(vars.sources, vec!["x86_64-linux"]);
+	}
+
+	#[test]
+	fn parse_module_maps_multiple_generator_vars_callbacks() {
+		let dep = Arc::new(
+			parse_module(
+				"dep".to_owned(),
+				Vec::new(),
+				&GlobalOptions::default(),
+				HashMap::new(),
+				&Toolchain::default(),
+				PathBuf::from("."),
+				r#"dep_lib = add_static_library(name = "dep_lib", sources = [], generator_vars = lambda ctx: generator_vars(defines = ["DEP"]))"#
+					.to_owned(),
+			)
+			.unwrap(),
+		);
+		let root = parse_module(
+			"root".to_owned(),
+			vec![dep],
+			&GlobalOptions::default(),
+			HashMap::new(),
+			&Toolchain::default(),
+			PathBuf::from("."),
+			r#"
+lib_a = add_static_library(name = "lib_a", sources = [], generator_vars = lambda ctx: generator_vars(sources = ["a.c"]))
+lib_b = add_static_library(name = "lib_b", sources = [], generator_vars = None)
+app = add_executable(name = "app", sources = [], link = [dep.dep_lib, lib_a, lib_b], generator_vars = lambda ctx: generator_vars(defines = ["APP"]))
+"#
+			.to_owned(),
+		)
+		.unwrap();
+
+		let project = root.into_project().unwrap();
+		let ctx = starlark_context::StarContext::default();
+
+		let LinkPtr::Static(dep_lib) = &project.dependencies[0].link_targets[0] else {
+			panic!("expected dep static library");
+		};
+		let LinkPtr::Static(lib_a) = &project.link_targets[0] else {
+			panic!("expected lib_a");
+		};
+		let LinkPtr::Static(lib_b) = &project.link_targets[1] else {
+			panic!("expected lib_b");
+		};
+		let app = &project.executables[0];
+
+		assert_eq!(
+			starlark_generator::eval_vars(dep_lib.generator_vars.as_ref().unwrap(), ctx.clone(), "dep_lib")
+				.unwrap()
+				.defines,
+			vec!["DEP"]
+		);
+		assert_eq!(
+			starlark_generator::eval_vars(lib_a.generator_vars.as_ref().unwrap(), ctx.clone(), "lib_a")
+				.unwrap()
+				.sources,
+			vec!["a.c"]
+		);
+		assert!(lib_b.generator_vars.is_none());
+		assert_eq!(
+			starlark_generator::eval_vars(app.generator_vars.as_ref().unwrap(), ctx, "app")
+				.unwrap()
+				.defines,
+			vec!["APP"]
+		);
 	}
 }

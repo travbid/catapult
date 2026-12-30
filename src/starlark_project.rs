@@ -44,7 +44,7 @@ pub(super) struct StarProject {
 	pub dependencies: Vec<Arc<StarProject>>,
 	pub executables: Vec<Arc<StarExecutable>>,
 	pub link_targets: Vec<StarLinkTargetRef>,
-	pub generator_names: HashMap<String, OwnedFrozenValue>,
+	pub generator_funcs: Vec<OwnedFrozenValue>,
 }
 
 impl fmt::Display for StarProject {
@@ -110,7 +110,7 @@ impl StarProject {
 			dependencies,
 			executables: Vec::new(),
 			link_targets: Vec::new(),
-			generator_names: HashMap::new(),
+			generator_funcs: Vec::new(),
 		}
 	}
 
@@ -128,7 +128,7 @@ impl StarProject {
 				.executables
 				.iter()
 				.map(|x| -> Result<Arc<_>,String> {
-					let data = x.as_executable(Weak::new(), &self.path, link_map, &self.generator_names)?;
+					let data = x.as_executable(Weak::new(), &self.path, link_map, &self.generator_funcs)?;
 					Ok(Arc::new(
 						data
 					))
@@ -143,7 +143,7 @@ impl StarProject {
 				if let Some(lib) = link_map.get(&ptr) {
 					Ok(lib)
 				} else {
-					let data = ptr.0.as_link_target(Weak::new(), &self.path, ptr.clone(), link_map, &self.generator_names)?;
+					let data = ptr.0.as_link_target(Weak::new(), &self.path, ptr.clone(), link_map, &self.generator_funcs)?;
 						// let arc = Arc::new(data);
 						link_map.insert(ptr, data.clone());
 						Ok(data)

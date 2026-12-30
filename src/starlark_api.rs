@@ -15,7 +15,7 @@ use starlark::{
 		StarlarkValue,
 		UnpackValue,
 		Value,
-		list::UnpackList,
+		list::{AllocList, ListRef, UnpackList},
 		none::NoneOr,
 		type_repr::StarlarkTypeRepr,
 		typing::StarlarkCallableChecked,
@@ -34,8 +34,6 @@ use crate::{
 	starlark_shared_library::{StarSharedLibWrapper, StarSharedLibrary},
 	starlark_static_library::{StarStaticLibWrapper, StarStaticLibrary},
 };
-
-const GEN_PREFIX: &str = "__gen_";
 
 type GeneratorVarsCallable<'v> = StarlarkCallableChecked<'v, (StarContext,), StarGeneratorVars>;
 
@@ -185,7 +183,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			defines_private: defines_private.items,
 			defines_public: defines_public.items,
 			link_flags_public: link_flags_public.items,
-			generator_vars: generator_func(generator_vars, eval),
+			generator_vars: generator_func(generator_vars, eval)?,
 			output_name: None, // TODO(Travers)
 		});
 		let mut project = state.project.lock().map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -222,7 +220,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			defines_private: defines_private.items,
 			defines_public: defines_public.items,
 			link_flags_public: link_flags_public.items,
-			generator_vars: generator_func(generator_vars, eval),
+			generator_vars: generator_func(generator_vars, eval)?,
 			output_name: None, // TODO(Travers)
 		});
 		let mut project = state.project.lock().map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -287,7 +285,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			defines_private: defines_private.items,
 			defines_public: defines_public.items,
 			link_flags_public: link_flags_public.items,
-			generator_vars: generator_func(generator_vars, eval),
+			generator_vars: generator_func(generator_vars, eval)?,
 			output_name: None, // TODO(Travers)
 		});
 		let mut project = state.project.lock().map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -318,7 +316,7 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 			include_dirs: include_dirs.items,
 			defines: defines.items,
 			link_flags: link_flags.items,
-			generator_vars: generator_func(generator_vars, eval),
+			generator_vars: generator_func(generator_vars, eval)?,
 			output_name: None, // TODO(Travers)
 		});
 		let mut project = state.project.lock().map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -344,10 +342,19 @@ pub(crate) fn build_api(builder: &mut GlobalsBuilder) {
 fn generator_func<'module>(
 	arg: NoneOr<GeneratorVarsCallable<'module>>,
 	eval: &mut Evaluator<'module, '_, '_>,
-) -> Option<String> {
-	arg.into_option().map(|callable| {
-		let id = String::from(GEN_PREFIX) + &uuid::Uuid::new_v4().to_string();
-		eval.module().set(&id, callable.0);
-		id
-	})
+) -> anyhow::Result<Option<usize>> {
+	let Some(callable) = arg.into_option() else {
+		return Ok(None);
+	};
+	let mut items = match eval.module().extra_value() {
+		Some(extra) => ListRef::from_value(extra)
+			.ok_or_else(|| anyhow::anyhow!("Unexpected extra value type in module: {}", extra.get_type()))?
+			.content()
+			.to_vec(),
+		None => Vec::new(),
+	};
+	let idx = items.len();
+	items.push(callable.0);
+	eval.module().set_extra_value(eval.heap().alloc(AllocList(items)));
+	Ok(Some(idx))
 }

@@ -1,6 +1,5 @@
 use core::fmt;
 use std::{
-	collections::HashMap,
 	path::Path,
 	sync::{Arc, Mutex, Weak},
 };
@@ -45,7 +44,7 @@ pub(super) struct StarExecutable {
 	pub defines: Vec<String>,
 	pub link_flags: Vec<String>,
 
-	pub generator_vars: Option<String>,
+	pub generator_vars: Option<usize>,
 
 	pub output_name: Option<String>,
 }
@@ -84,7 +83,7 @@ impl StarExecutable {
 		parent_project: Weak<Project>,
 		parent_path: &Path,
 		link_map: &mut StarLinkTargetCache,
-		gen_name_map: &HashMap<String, OwnedFrozenValue>,
+		gen_funcs: &[OwnedFrozenValue],
 	) -> Result<Executable, String> {
 		let sources = Sources::from_slice(&self.sources, parent_path)?;
 		let mut links = Vec::<LinkPtr>::new();
@@ -92,7 +91,7 @@ impl StarExecutable {
 			let ptr = PtrLinkTarget(link.clone());
 			let link_target = match link_map.get(&ptr) {
 				Some(x) => x,
-				None => link.as_link_target(parent_project.clone(), parent_path, ptr, link_map, gen_name_map)?,
+				None => link.as_link_target(parent_project.clone(), parent_path, ptr, link_map, gen_funcs)?,
 			};
 			links.push(link_target);
 		}
@@ -104,11 +103,11 @@ impl StarExecutable {
 			include_dirs: self.include_dirs.iter().map(|x| join_parent(parent_path, x)).collect(),
 			defines: self.defines.clone(),
 			link_flags: self.link_flags.clone(),
-			generator_vars: match &self.generator_vars {
+			generator_vars: match self.generator_vars {
 				None => None,
-				Some(id) => match gen_name_map.get(id) {
+				Some(idx) => match gen_funcs.get(idx) {
 					Some(x) => Some(x.clone()),
-					None => return Err(format!("Could not find generator id in map: {}", id)),
+					None => return Err(format!("Could not find generator function at index: {}", idx)),
 				},
 			},
 			output_name: self.output_name.clone(),
