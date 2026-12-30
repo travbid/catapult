@@ -85,10 +85,6 @@ pub trait Compiler {
 	fn std_module_sources(&self, compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String>;
 }
 
-pub trait StaticLinker {
-	fn cmd(&self) -> Vec<String>;
-}
-
 pub trait ExeLinker {
 	fn cmd(&self) -> Vec<String>;
 	fn position_independent_executable_flag(&self) -> Option<String>;
