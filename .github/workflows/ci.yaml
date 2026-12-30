@@ -227,33 +227,33 @@ jobs:
 
       - run: >
           ./target/debug/catapult generate
-          --source-dir test_data/test_01
-          --build-dir build_debug
+          --source-dir test_data/test_02
+          --build-dir build_test02_debug
           --generator Ninja
           --toolchain test_data/toolchain_emscripten.toml
           --profile Debug
           --package-option zstd:multithread=false
-      - run: tree build_debug
-      - run: cat build_debug/build.ninja
-      - run: ninja -C build_debug -v myexe mytest
-      - run: tree build_debug
-      - run: node ./build_debug/test_one/myexe abc def
-      - run: node ./build_debug/my_depend/mytest
+      - run: tree build_test02_debug
+      - run: cat build_test02_debug/build.ninja
+      - run: ninja -C build_test02_debug -v myexe mytest
+      - run: tree build_test02_debug
+      - run: node ./build_test02_debug/test_two/myexe abc def
+      - run: node ./build_test02_debug/my_depend/mytest
 
       - run: >
           ./target/debug/catapult generate
-          --source-dir test_data/test_01
-          --build-dir build_release
+          --source-dir test_data/test_02
+          --build-dir build_test02_release
           --generator Ninja
           --toolchain test_data/toolchain_emscripten.toml
           --profile Release
           --package-option zstd:multithread=false
-      - run: tree build_release
-      - run: cat build_release/build.ninja
-      - run: ninja -C build_release -v myexe mytest
-      - run: tree build_release
-      - run: node ./build_release/test_one/myexe abc def
-      - run: node ./build_release/my_depend/mytest
+      - run: tree build_test02_release
+      - run: cat build_test02_release/build.ninja
+      - run: ninja -C build_test02_release -v myexe mytest
+      - run: tree build_test02_release
+      - run: node ./build_test02_release/test_two/myexe abc def
+      - run: node ./build_test02_release/my_depend/mytest
 
   windows-msvc:
     name: Build and Run (Windows / MSVC)
@@ -326,6 +326,49 @@ jobs:
       - run: tree /f build_test02_debug
       - run: ./build_test02_debug/test_two/myexe.exe abc def
       - run: ./build_test02_debug/my_depend/mytest.exe
+
+  windows-ninja-emscripten:
+    name: Build and Run (Windows / Ninja / Emscripten)
+    runs-on: windows-latest
+    steps:
+      - run: >
+          choco install
+          ninja
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Install Emscripten
+        uses: ./.github/install-emscripten
+      - run: cargo build
+
+      - run: >
+          ./target/debug/catapult generate
+          --source-dir test_data/test_02
+          --build-dir build_test02_debug
+          --generator Ninja
+          --toolchain test_data/toolchain_emscripten.toml
+          --profile Debug
+          --package-option zstd:multithread=false
+      - run: tree /f build_test02_debug
+      - run: Get-Content build_test02_debug/build.ninja
+      - run: ninja -C build_test02_debug -v myexe mytest
+      - run: tree /f build_test02_debug
+      - run: node ./build_test02_debug/test_two/myexe abc def
+      - run: node ./build_test02_debug/my_depend/mytest
+
+      - run: >
+          ./target/debug/catapult generate
+          --source-dir test_data/test_02
+          --build-dir build_test02_release
+          --generator Ninja
+          --toolchain test_data/toolchain_emscripten.toml
+          --profile Release
+          --package-option zstd:multithread=false
+      - run: tree /f build_test02_release
+      - run: Get-Content build_test02_release/build.ninja
+      - run: ninja -C build_test02_release -v myexe mytest
+      - run: tree /f build_test02_release
+      - run: node ./build_test02_release/test_two/myexe abc def
+      - run: node ./build_test02_release/my_depend/mytest
 
   macos-xcode:
     name: Build and Run (macOS / Xcode)

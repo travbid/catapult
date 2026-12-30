@@ -38,6 +38,7 @@ use crate::{
 			CppModulesCapability,
 			ExeLinker,
 			ScanDeps,
+			ScanDepsOutput,
 		},
 	},
 };
@@ -339,7 +340,7 @@ fn scan_cpp_deps(
 	target_name: &str,
 ) -> Result<NinjaRule, String> {
 	let command = match &cap.scan_deps {
-		ScanDeps::External { driver_args, output_flag } => {
+		ScanDeps::External { driver_args, output } => {
 			let scan_deps = match toolchain.scan_deps.as_deref() {
 				Some(cmd) => cmd,
 				_ => {
@@ -351,7 +352,9 @@ fn scan_cpp_deps(
 			};
 			let mut cmd: Vec<String> = scan_deps.iter().map(|arg| quote_rule_arg(arg)).collect();
 			cmd.extend(driver_args.iter().cloned());
-			cmd.extend([output_flag.clone(), "$out".to_owned()]);
+			if let ScanDepsOutput::Flag(flag) = output {
+				cmd.extend([flag.clone(), "$out".to_owned()]);
+			}
 			cmd.push("--".to_owned());
 			cmd.extend(compiler.cmd().into_iter().map(|arg| quote_rule_arg(&arg)));
 			cmd.extend(["$DEFINES".to_owned(), "$INCLUDES".to_owned(), "$FLAGS".to_owned()]);
@@ -365,6 +368,24 @@ fn scan_cpp_deps(
 				"$COMPILE_FLAG".to_owned(),
 				"$in".to_owned(),
 			]);
+			if matches!(output, ScanDepsOutput::Stdout) {
+				cmd.extend([">".to_owned(), "$out".to_owned()]);
+				#[cfg(windows)]
+				{
+					// Ninja on Windows runs commands via `CreateProcessA` without a shell, so Catapult
+					// wraps stdout redirection in `cmd /s /c "..."` (matching CMake's Ninja generator).
+					// TODO: `cmd.exe` does not treat `\"` as an escape and expands `%VAR%` inside quotes,
+					// so defines containing shell operators can break here. Revisit this when Ninja
+					// `rspfile` support moves `$DEFINES` and `$INCLUDES` out of the command line (or
+					// when `emscan-deps` supports `-o`).
+					cmd = vec![
+						"cmd".to_owned(),
+						"/s".to_owned(),
+						"/c".to_owned(),
+						format!("\"{}\"", cmd.join(" ")),
+					];
+				}
+			}
 			cmd
 		}
 		ScanDeps::Integrated { args, depfile_flag, output_arg, target_arg } => {
@@ -1733,7 +1754,7 @@ mod tests {
 	use super::*;
 	use crate::{
 		misc::{SourcePath, Sources},
-		toolchain::compiler::{test_clang, test_gcc},
+		toolchain::compiler::{test_clang, test_emscripten, test_gcc},
 	};
 	use std::sync::Weak;
 
@@ -2203,15 +2224,24 @@ mod tests {
 					..Default::default()
 				}
 			});
+			let target_platform = TargetPlatform::from_target_triple(&cpp_compiler.target());
 			let opts = GeneratorOpts {
 				build_dir: PathBuf::from("build"),
 				profile: Profile::default(),
-				global_opts: GlobalOptions { cpp_standard: Some("23".to_owned()), ..Default::default() },
-				target_platform: TargetPlatform::from_target_triple("x86_64-unknown-linux-gnu"),
+				global_opts: GlobalOptions {
+					cpp_standard: Some("23".to_owned()),
+					position_independent_code: Some(true),
+					..Default::default()
+				},
+				target_platform,
 				toolchain: Toolchain {
+					exe_linker: Some(if cpp_compiler.id() == "emscripten" {
+						test_emscripten()
+					} else {
+						test_clang(LINUX_TARGET)
+					}),
 					cpp_compiler: Some(cpp_compiler),
 					static_linker: Some(vec!["llvm-ar".to_owned(), "qc".to_owned()]),
-					exe_linker: Some(test_clang(LINUX_TARGET)),
 					scan_deps,
 					..Default::default()
 				},
@@ -2225,6 +2255,7 @@ mod tests {
 		#[test]
 		fn requires_scan_deps_in_toolchain() {
 			assert!(generate_module_chain(test_clang(LINUX_TARGET), None).is_err());
+			assert!(generate_module_chain(test_emscripten(), None).is_err());
 		}
 
 		#[test]
@@ -2261,6 +2292,54 @@ mod tests {
 			assert_eq!(bmi_obj_build.inputs, pcm_build.output_targets);
 			assert!(!bmi_obj_build.keyval_set.contains_key("DEFINES"));
 			assert!(!bmi_obj_build.keyval_set.contains_key("INCLUDES"));
+
+			// Emscripten uses the same Precompile BMI pipeline, redirects `emscan-deps` stdout to `$out`,
+			// and passes `-fPIC` to both libraries and executables (without `-pie` on the linker).
+			let em_state = generate_module_chain(test_emscripten(), Some(vec!["emscan-deps".to_owned()])).unwrap();
+			let em_scan_rule = em_state.rules.scan_cpp_deps.as_ref().unwrap();
+			#[cfg(windows)]
+			{
+				assert_eq!(em_scan_rule.command[..3], ["cmd", "/s", "/c"]);
+				let inner = &em_scan_rule.command[3];
+				assert!(inner.starts_with("\"emscan-deps --format=p1689 -- "));
+				assert!(inner.ends_with(" > $out\""));
+			}
+			#[cfg(not(windows))]
+			{
+				let sep_idx = em_scan_rule.command.iter().position(|arg| arg == "--").unwrap();
+				assert_eq!(em_scan_rule.command.first().map(String::as_str), Some("emscan-deps"));
+				assert!(!em_scan_rule.command[..sep_idx].iter().any(|arg| arg == "-o"));
+				assert_eq!(em_scan_rule.command[em_scan_rule.command.len() - 2..], [">", "$out"]);
+			}
+			assert!(em_state.rules.precompile_cpp_mod.is_some());
+			assert!(
+				em_state
+					.rules
+					.compile_cpp_bmi_object
+					.as_ref()
+					.unwrap()
+					.command
+					.iter()
+					.any(|arg| arg == "-Wno-unused-command-line-argument")
+			);
+			let em_lib_pcm = em_state
+				.build_lines
+				.iter()
+				.find(|b| {
+					b.rule_name == PRECOMPILE_CPP_MOD_RULE_NAME && b.output_targets[0].as_str().ends_with("a.cppm.pcm")
+				})
+				.unwrap();
+			let em_exe_obj = em_state
+				.build_lines
+				.iter()
+				.find(|b| {
+					b.rule_name == COMPILE_CPP_OBJECT_RULE_NAME && b.output_targets[0].as_str().ends_with("main.cpp.o")
+				})
+				.unwrap();
+			let em_exe_link = em_state.build_lines.iter().find(|b| b.rule_name == "link_exe").unwrap();
+			assert!(em_lib_pcm.keyval_set["FLAGS"].iter().any(|f| f == "-fPIC"));
+			assert!(em_exe_obj.keyval_set["FLAGS"].iter().any(|f| f == "-fPIC"));
+			assert!(!em_exe_link.keyval_set["LINK_FLAGS"].iter().any(|f| f == "-pie"));
 		}
 
 		#[test]
