@@ -1,18 +1,16 @@
 import my_depend;
-
-#include <cstdlib>
-#include <iostream>
+import std;
 
 int main() {
   if (my_function(2, 3) != 5) {
     std::cout << "fail\n";
-    return EXIT_FAILURE;
+    return 1;
   }
 
   if (my_function(4, 5) != 9) {
     std::cout << "fail\n";
-    return EXIT_FAILURE;
+    return 1;
   }
 
-  return EXIT_SUCCESS;
+  return 0;
 }

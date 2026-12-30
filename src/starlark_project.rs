@@ -25,6 +25,7 @@ use starlark::{
 };
 
 use crate::{
+	imported_library::ImportedOrigin,
 	link_type::LinkPtr,
 	project::{Project, ProjectInfo},
 	starlark_executable::StarExecutable, //
@@ -182,6 +183,10 @@ impl StarProject {
 						let lib_mut = unsafe { &mut (*Arc::as_ptr(lib).cast_mut()) };
 						lib_mut.set_parent(weak_parent.clone());
 					}
+					LinkPtr::Imported(lib) => match lib.origin {
+						// StdModule targets are process-global singletons parented to the static std project.
+						ImportedOrigin::StdModule(_) => {}
+					},
 				}
 			}
 			project

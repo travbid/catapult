@@ -1,3 +1,5 @@
+use crate::imported_library::ImportedModuleUnit;
+
 use super::{Compiler, CppModulesCapability};
 
 // This struct exists only so that recipe files that read e.g.
@@ -51,5 +53,9 @@ impl Compiler for Msvc {
 
 	fn cpp_modules(&self) -> Option<CppModulesCapability> {
 		None
+	}
+
+	fn std_module_sources(&self, _compile_opts: &[String]) -> Result<Option<Vec<ImportedModuleUnit>>, String> {
+		Ok(None)
 	}
 }

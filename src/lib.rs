@@ -1,6 +1,7 @@
 pub mod cpp_modules;
 mod executable;
 pub mod generator;
+pub mod imported_library;
 mod interface_library;
 pub mod link_type;
 mod misc;
@@ -13,6 +14,7 @@ mod starlark_executable;
 mod starlark_fmt;
 mod starlark_generator;
 mod starlark_global;
+mod starlark_imported_library;
 mod starlark_interface_library;
 mod starlark_link_target;
 mod starlark_object_library;
@@ -412,6 +414,7 @@ pub(crate) fn parse_module(
 		let mut globals_builder = GlobalsBuilder::standard();
 		starlark::environment::LibraryExtension::Print.add(&mut globals_builder);
 		globals_builder.set("GLOBAL", StarGlobal::new(global_options, package_options, toolchain));
+		globals_builder.set("std", starlark_api::StdModuleNamespace);
 		starlark_api::build_api(&mut globals_builder);
 		let globals = globals_builder.build();
 		eval.eval_module(ast, &globals).map_err(|e| e.into_anyhow())?;
@@ -427,4 +430,39 @@ pub(crate) fn parse_module(
 		.map(|name| (name.as_str().to_string(), frozen_module.get(name.as_str()).unwrap()))
 		.collect();
 	Ok(project)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		imported_library::{ImportedLibrary, StdModule},
+		link_type::LinkPtr,
+		target::Target,
+	};
+
+	#[test]
+	fn starlark_std_namespace_resolves_std_and_compat_links() {
+		let star_proj = parse_module(
+			"std_test".to_owned(),
+			Vec::new(),
+			&GlobalOptions::default(),
+			HashMap::new(),
+			&Toolchain::default(),
+			PathBuf::from("."),
+			r#"
+lib = add_static_library(name = "lib", sources = [], link_private = [std.std])
+exe = add_executable(name = "app", sources = [], link = [lib, std.compat])
+"#
+			.to_owned(),
+		)
+		.unwrap();
+		let project = star_proj.into_project().unwrap();
+		let std_link = LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Std));
+		let compat_link = LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Compat));
+		assert_eq!(project.executables[0].links[1], compat_link);
+		let internal = project.executables[0].internal_links();
+		assert!(internal.contains(&std_link));
+		assert!(internal.contains(&compat_link));
+	}
 }
