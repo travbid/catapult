@@ -1,10 +1,23 @@
+# Typical test build output
 /build/
 /build_*/**/*
+
+# Cargo output
 /target/
+
+# For files that are useful locally but shouldn't be committed.
 /untracked/
+
+# .cache/clangd/ etc
+.cache/
 
 .vs/
 .vscode/
 
+# Used for ./test_data/ intellisense. They contain absolute filepaths and should be generated on each device
+# e.g. `ninja -C build_02 -t compdb compile_c_object compile_cpp_object precompile_cpp_module > ./test_data/test_02/compile_commands.json`
+compile_commands.json
+
+# MacOS
 .DS_Store
 XCBuildData
