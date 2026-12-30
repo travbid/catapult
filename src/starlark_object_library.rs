@@ -20,8 +20,6 @@ use starlark::{
 		ProvidesStaticType,
 		StarlarkValue,
 		StringValue,
-		UnpackValue,
-		Value,
 	},
 };
 
@@ -230,13 +228,6 @@ impl fmt::Display for StarGeneratorVars {
 			format_strings(&self.defines),
 			format_strings(&self.link_flags),
 		)
-	}
-}
-
-impl<'v> UnpackValue<'v> for StarGeneratorVars {
-	type Error = starlark::Error;
-	fn unpack_value_impl(v: Value<'v>) -> Result<Option<Self>, starlark::Error> {
-		Ok(starlark::values::ValueLike::downcast_ref::<StarGeneratorVars>(v).cloned())
 	}
 }
 

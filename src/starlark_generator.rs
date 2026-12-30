@@ -4,7 +4,6 @@ use starlark::{
 	values::{
 		AllocValue, //
 		OwnedFrozenValue,
-		UnpackValue,
 	},
 };
 
@@ -22,10 +21,8 @@ pub(crate) fn eval_vars(func: &OwnedFrozenValue, ctx: StarContext, name: &str) -
 			Ok(x) => x,
 			Err(e) => return Err(format!("Could not evaluate generator function used in {}: {}", name, e)),
 		};
-		match StarGeneratorVars::unpack_value(result_val) {
-			Ok(Some(x)) => Ok(x),
-			Ok(None) => Err(format!("Result of generator function could not be unpacked: {}", name)),
-			Err(e) => Err(format!("Error unpacking result of generator function for target {}: {}", name, e)),
-		}
+		StarGeneratorVars::from_value(result_val)
+			.cloned()
+			.ok_or_else(|| format!("Result of generator function could not be unpacked: {}", name))
 	})
 }

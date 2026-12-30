@@ -7,12 +7,6 @@ use std::{
 
 use allocative::Allocative;
 use starlark::{
-	environment::{
-		Methods, //
-		MethodsBuilder,
-	},
-	methods_static,
-	starlark_module, //
 	starlark_simple_value,
 	values::{
 		Heap, //
@@ -53,16 +47,8 @@ impl fmt::Display for StarProject {
 	}
 }
 
-#[starlark_module]
-fn project_methods_impl(builder: &mut MethodsBuilder) {}
-
-methods_static!(PROJECT_METHODS = project_methods_impl);
-
 #[starlark::values::starlark_value(type = "Project")]
 impl<'v> StarlarkValue<'v> for StarProject {
-	fn get_methods() -> Option<&'static Methods> {
-		Some(PROJECT_METHODS.methods())
-	}
 	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		for link_target in &self.link_targets {
 			if link_target.name() == attribute {
