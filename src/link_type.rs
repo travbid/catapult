@@ -52,11 +52,11 @@ impl hash::Hash for LinkPtr {
 		H: std::hash::Hasher,
 	{
 		match self {
-			Self::Static(x) => (0u8, Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Object(x) => (1u8, Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Interface(x) => (2u8, Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Shared(x) => (3u8, Arc::as_ptr(x) as *const ()).hash(hasher),
-			Self::Imported(x) => (4u8, Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Static(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Object(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Interface(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Shared(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
+			Self::Imported(x) => (Arc::as_ptr(x) as *const ()).hash(hasher),
 		}
 	}
 }
