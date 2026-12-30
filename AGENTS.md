@@ -26,7 +26,7 @@ Catapult is a C/C++ build system and package manager written in Rust (edition 20
 - **Formatting**: CI enforces `cargo fmt --check`. The repository's `rustfmt.toml` uses hard tabs and a 120-character line width.
 - **Offline unit tests**: Run `cargo test --lib` to execute all inline unit tests across `src/` without network access.
 - **Full test suite**: `cargo test` also runs `tests/test.rs`. That integration test changes the process working directory to `test_data/test_01` and always sends an HTTP `GET` request to the `zstd` registry to verify `catapult.hash`, even when the local cache is warm.
-- **Logging**: Set `CATAPULT_LOG=debug` or `CATAPULT_LOG=info` to enable log output. Logging defaults to `off`.
+- **Logging**: Set `CATAPULT_LOG=debug` or `CATAPULT_LOG=info` to enable log output. Logging defaults to `warn`.
 - **Fixtures**: `test_data/test_01` is a C++17 project without modules. `test_data/test_02` is a C++23 project with C++20 modules and `import std`. `test_data/test_xcode_basic` tests Xcode on macOS.
 - **Local Ninja check** (requires network access for `zstd`, and `toolchain_clang.toml` requires `libc++`):
   ```bash
