@@ -395,7 +395,10 @@ pub(crate) fn parse_module(
 		..Dialect::default()
 	};
 	let recipe_path = current_dir.join(BUILD_CATAPULT);
-	let ast = AstModule::parse(&recipe_path.to_string_lossy(), starlark_code, &dialect).map_err(|e| e.into_anyhow())?;
+	let ast = match AstModule::parse(&recipe_path.to_string_lossy(), starlark_code, &dialect) {
+		Ok(x) => x,
+		Err(e) => return err_msg(format!("Error parsing {}:\n{e}", recipe_path.display())),
+	};
 	let project_writable = Arc::new(Mutex::new(StarProject::new(name, current_dir, deps.clone())));
 
 	let frozen_module = Module::with_temp_heap(|module| -> Result<_, anyhow::Error> {
@@ -415,7 +418,9 @@ pub(crate) fn parse_module(
 			globals_builder.set("std", starlark_api::StdModuleNamespace);
 			starlark_api::build_api(&mut globals_builder);
 			let globals = globals_builder.build();
-			eval.eval_module(ast, &globals).map_err(|e| e.into_anyhow())?;
+			if let Err(e) = eval.eval_module(ast, &globals) {
+				return err_msg(format!("Error evaluating {}:\n{e}", recipe_path.display()));
+			}
 		}
 		Ok(module.freeze()?)
 	})?;

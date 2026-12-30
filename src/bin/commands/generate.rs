@@ -160,7 +160,11 @@ pub(crate) fn handle_generate_command(matches: &ArgMatches) -> ExitCode {
 	let (project, global_opts) = match catapult::parse_project(&toolchain, package_options) {
 		Ok(x) => x,
 		Err(e) => {
-			println!("{}", e);
+			if log::log_enabled!(log::Level::Error) {
+				log::error!("{}", e);
+			} else {
+				eprintln!("{}", e);
+			}
 			return ExitCode::FAILURE;
 		}
 	};
@@ -168,7 +172,11 @@ pub(crate) fn handle_generate_command(matches: &ArgMatches) -> ExitCode {
 	match generator.generate(project, global_opts, &build_dir_path, toolchain, profile) {
 		Ok(x) => x,
 		Err(e) => {
-			println!("{}", e);
+			if log::log_enabled!(log::Level::Error) {
+				log::error!("{}", e);
+			} else {
+				eprintln!("{}", e);
+			}
 			return ExitCode::FAILURE;
 		}
 	};
