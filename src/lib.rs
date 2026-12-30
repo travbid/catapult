@@ -394,10 +394,8 @@ pub(crate) fn parse_module(
 		enable_f_strings: true,
 		..Dialect::default()
 	};
-	let ast = match AstModule::parse(BUILD_CATAPULT, starlark_code, &dialect) {
-		Ok(x) => x,
-		Err(e) => panic!("AstModule::parse: {}", e),
-	};
+	let recipe_path = current_dir.join(BUILD_CATAPULT);
+	let ast = AstModule::parse(&recipe_path.to_string_lossy(), starlark_code, &dialect).map_err(|e| e.into_anyhow())?;
 	let project_writable = Arc::new(Mutex::new(StarProject::new(name, current_dir, deps.clone())));
 
 	let frozen_module = Module::with_temp_heap(|module| -> Result<_, anyhow::Error> {
@@ -465,5 +463,19 @@ exe = add_executable(name = "app", sources = [], link = [lib, std.compat])
 		let internal = project.executables[0].internal_links();
 		assert!(internal.contains(&std_link));
 		assert!(internal.contains(&compat_link));
+	}
+
+	#[test]
+	fn parse_module_returns_err_on_syntax_error() {
+		let res = parse_module(
+			"bad_syntax".to_owned(),
+			Vec::new(),
+			&GlobalOptions::default(),
+			HashMap::new(),
+			&Toolchain::default(),
+			PathBuf::from("."),
+			"def (".to_owned(),
+		);
+		assert!(res.is_err());
 	}
 }
