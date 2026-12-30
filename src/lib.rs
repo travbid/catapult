@@ -53,10 +53,14 @@ use starlark::{
 use tar::Archive;
 
 use project::Project;
-use starlark_api::{ProjectState, err_msg};
+use starlark_api::ProjectState;
 use starlark_global::{PkgOpt, StarGlobal};
 use starlark_project::StarProject;
 use toolchain::Toolchain;
+
+fn err_msg<T>(msg: String) -> Result<T, anyhow::Error> {
+	Err(anyhow::Error::msg(msg))
+}
 
 type PkgOptMap = HashMap<String, HashMap<String, PkgOpt>>;
 
