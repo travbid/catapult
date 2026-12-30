@@ -1,8 +1,4 @@
-use core::{
-	cmp, //
-	fmt,
-	hash,
-};
+use core::fmt;
 use std::{
 	collections::HashSet,
 	path::PathBuf, //
@@ -84,24 +80,6 @@ pub trait LinkTarget: Target {
 	fn propagated_links_recursive(&self) -> Vec<LinkPtr> {
 		let (public_links, private_links) = self.propagated_links();
 		collect_links_topological(public_links.iter().chain(private_links.iter()))
-	}
-}
-
-#[derive(Clone)]
-pub(super) struct LinkTargetPtr(pub Arc<dyn LinkTarget>);
-
-impl cmp::PartialEq for LinkTargetPtr {
-	fn eq(&self, other: &LinkTargetPtr) -> bool {
-		core::ptr::eq(Arc::as_ptr(&self.0) as *const (), Arc::as_ptr(&other.0) as *const ())
-	}
-}
-impl cmp::Eq for LinkTargetPtr {}
-impl hash::Hash for LinkTargetPtr {
-	fn hash<H>(&self, hasher: &mut H)
-	where
-		H: std::hash::Hasher,
-	{
-		(Arc::as_ptr(&self.0) as *const ()).hash(hasher)
 	}
 }
 
