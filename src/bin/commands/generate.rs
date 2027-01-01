@@ -161,9 +161,9 @@ pub(crate) fn handle_generate_command(matches: &ArgMatches) -> ExitCode {
 		Ok(x) => x,
 		Err(e) => {
 			if log::log_enabled!(log::Level::Error) {
-				log::error!("{}", e);
+				log::error!("{:#}", e);
 			} else {
-				eprintln!("{}", e);
+				eprintln!("{:#}", e);
 			}
 			return ExitCode::FAILURE;
 		}

@@ -274,7 +274,7 @@ Registry hash: {}"#,
 	}
 	let tar = GzDecoder::new(src_data_resp);
 	let mut archive = Archive::new(tar);
-	archive.unpack(&pkg_cache_path)?;
+	unpack_archive(&mut archive, &pkg_cache_path)?;
 
 	let manifest_path = pkg_cache_path.join(CATAPULT_TOML);
 
@@ -295,6 +295,85 @@ Registry hash: {}"#,
 	}
 
 	Ok(pkg_cache_path)
+}
+
+#[cfg(windows)]
+fn is_privilege_not_held_error(err: &std::io::Error) -> bool {
+	const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+	let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+	while let Some(e) = current {
+		// `tar` stringifies Windows symlink errors, which drops `raw_os_error()`.
+		if e.downcast_ref::<std::io::Error>()
+			.is_some_and(|io_err| io_err.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD))
+			|| e.to_string().contains("(os error 1314)")
+		{
+			return true;
+		}
+		current = e.source();
+	}
+	false
+}
+
+#[cfg(not(windows))]
+fn unpack_archive<R: std::io::Read>(archive: &mut Archive<R>, dst: &Path) -> Result<(), anyhow::Error> {
+	archive.unpack(dst)?;
+	Ok(())
+}
+
+// Windows requires Administrator privileges or Developer Mode to create symlinks.
+// `tar::Archive::unpack` aborts the whole extraction on `ERROR_PRIVILEGE_NOT_HELD`.
+#[cfg(windows)]
+fn unpack_archive<R: std::io::Read>(archive: &mut Archive<R>, dst: &Path) -> Result<(), anyhow::Error> {
+	if dst.symlink_metadata().is_err() {
+		fs::create_dir_all(dst)?;
+	}
+	let unpack_dst = dst.canonicalize().unwrap_or_else(|_| dst.to_path_buf());
+
+	let mut directories = Vec::new();
+	let mut skipped_symlinks = Vec::new();
+
+	for entry in archive.entries()? {
+		let mut entry = entry?;
+		if entry.header().entry_type() == tar::EntryType::Directory {
+			directories.push(entry);
+			continue;
+		}
+
+		let is_symlink = entry.header().entry_type().is_symlink();
+		let entry_path = entry.path().ok().map(|p| p.into_owned());
+
+		match entry.unpack_in(&unpack_dst) {
+			Ok(_) => {}
+			Err(e) if is_symlink && is_privilege_not_held_error(&e) => {
+				let path = entry_path.unwrap_or_else(|| PathBuf::from("<unknown>"));
+				log::info!("Skipping symlink `{}`: {e}", path.display());
+				skipped_symlinks.push(path);
+			}
+			Err(e) => return Err(e.into()),
+		}
+	}
+
+	directories.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+	for mut dir in directories {
+		dir.unpack_in(&unpack_dst)?;
+	}
+
+	if !skipped_symlinks.is_empty() {
+		let skipped_list = skipped_symlinks
+			.iter()
+			.map(|p| format!("  - {}", p.display()))
+			.collect::<Vec<_>>()
+			.join("\n");
+		log::warn!(
+			"Skipped {} symlink(s) while unpacking into `{}` due to missing Windows symlink privileges \
+			 (enable Developer Mode or run as Administrator, then delete that cache directory to \
+			 re-extract them):\n{skipped_list}",
+			skipped_symlinks.len(),
+			dst.display(),
+		);
+	}
+
+	Ok(())
 }
 
 fn parse_project_inner(
@@ -654,5 +733,80 @@ app = add_executable(name = "app", sources = [], link = [dep.dep_lib, lib_a, lib
 				.defines,
 			vec!["APP"]
 		);
+	}
+
+	#[test]
+	fn unpack_archive_extracts_files_and_handles_symlinks() {
+		let mut tar_bytes = Vec::new();
+		{
+			let mut builder = tar::Builder::new(&mut tar_bytes);
+
+			let mut dir_header = tar::Header::new_gnu();
+			dir_header.set_entry_type(tar::EntryType::Directory);
+			dir_header.set_size(0);
+			dir_header.set_mode(0o755);
+			dir_header.set_cksum();
+			builder
+				.append_data(&mut dir_header, "pkg/bin", std::io::empty())
+				.unwrap();
+
+			let mut link_header = tar::Header::new_gnu();
+			link_header.set_entry_type(tar::EntryType::Symlink);
+			link_header.set_size(0);
+			link_header.set_mode(0o777);
+			builder.append_link(&mut link_header, "pkg/bin/unzstd", "zstd").unwrap();
+
+			let content = b"hello zstd";
+			let mut file_header = tar::Header::new_gnu();
+			file_header.set_entry_type(tar::EntryType::Regular);
+			file_header.set_size(content.len() as u64);
+			file_header.set_mode(0o644);
+			file_header.set_cksum();
+			builder
+				.append_data(&mut file_header, "pkg/bin/zstd", &content[..])
+				.unwrap();
+
+			builder.finish().unwrap();
+		}
+
+		let tmp_dir = std::env::temp_dir().join(format!("catapult_unpack_test_{}", uuid::Uuid::new_v4()));
+		let mut archive = Archive::new(&tar_bytes[..]);
+		let unpack_result = unpack_archive(&mut archive, &tmp_dir);
+		let extracted = fs::read(tmp_dir.join("pkg/bin/zstd"));
+		let _ = fs::remove_dir_all(&tmp_dir);
+
+		unpack_result.expect("unpack_archive should succeed");
+		assert_eq!(extracted.unwrap(), b"hello zstd");
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn is_privilege_not_held_error_detects_direct_and_wrapped_os_error_1314() {
+		#[derive(Debug)]
+		struct WrapperError(std::io::Error);
+		impl std::fmt::Display for WrapperError {
+			fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+				write!(f, "failed to unpack")
+			}
+		}
+		impl std::error::Error for WrapperError {
+			fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+				Some(&self.0)
+			}
+		}
+
+		let direct = std::io::Error::from_raw_os_error(1314);
+		assert!(is_privilege_not_held_error(&direct));
+
+		let wrapped = std::io::Error::other(WrapperError(std::io::Error::from_raw_os_error(1314)));
+		assert!(is_privilege_not_held_error(&wrapped));
+
+		let stringified = std::io::Error::other(WrapperError(std::io::Error::other(
+			"A required privilege is not held by the client. (os error 1314) when symlinking a to b",
+		)));
+		assert!(is_privilege_not_held_error(&stringified));
+
+		let other = std::io::Error::from_raw_os_error(5);
+		assert!(!is_privilege_not_held_error(&other));
 	}
 }
