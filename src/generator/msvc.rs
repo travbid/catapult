@@ -1,5 +1,5 @@
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, HashSet},
 	fs,
 	io::Write,
 	path::{Path, PathBuf},
@@ -42,6 +42,7 @@ struct VsProject {
 	vcxproj_path: String,
 	dependencies: Vec<VsProject>,
 	has_nasm: bool,
+	exposes_modules: bool,
 }
 
 fn input_path(src: &Path, project_path: &Path) -> String {
@@ -59,6 +60,7 @@ fn input_path(src: &Path, project_path: &Path) -> String {
 enum CStd {
 	C11,
 	C17,
+	C23,
 }
 
 impl CStd {
@@ -66,6 +68,8 @@ impl CStd {
 		match self {
 			CStd::C11 => "stdc11",
 			CStd::C17 => "stdc17",
+			// MSVC does not provide a dedicated stdc23 value in cl.xml, so C23 maps to /std:clatest.
+			CStd::C23 => "stdclatest",
 		}
 	}
 }
@@ -75,6 +79,7 @@ enum CppStd {
 	Cpp14,
 	Cpp17,
 	Cpp20,
+	Cpp23,
 }
 
 impl CppStd {
@@ -84,6 +89,7 @@ impl CppStd {
 			CppStd::Cpp14 => "stdcpp14",
 			CppStd::Cpp17 => "stdcpp17",
 			CppStd::Cpp20 => "stdcpp20",
+			CppStd::Cpp23 => "stdcpp23",
 		}
 	}
 }
@@ -135,6 +141,7 @@ fn item_definition_group(
 	include_dirs: &[String],
 	defines: &[String],
 	opts: &Options,
+	uses_cpp_modules: bool,
 	dynamic_import_settings: Option<&DynamicImportSettings>,
 ) -> Result<String, String> {
 	let mut ret = format!(
@@ -142,8 +149,8 @@ fn item_definition_group(
 "#
 	);
 
-	if !sources.c.is_empty() || !sources.cpp.is_empty() {
-		ret += &cl_compile(&profile.vcxproj, include_dirs, defines, opts, sources);
+	if !sources.c.is_empty() || !sources.cpp.is_empty() || !sources.cppm.is_empty() {
+		ret += &cl_compile(&profile.vcxproj, include_dirs, defines, opts, sources, uses_cpp_modules);
 	}
 	if !sources.nasm.is_empty() {
 		ret += &nasm_compile(profile, platform, include_dirs, defines)?;
@@ -215,6 +222,19 @@ fn item_group_conditional(sources: &Sources, project_info: &ProjectInfo, platfor
 		}
 		ret += "  </ItemGroup>\n";
 	}
+	if !sources.cppm.is_empty() {
+		ret += &item_group_tag;
+		for src in &sources.cppm {
+			let input = input_path(&src.full, &project_info.path);
+			ret += &format!(
+				r#"    <ClCompile Include="{input}">
+      <CompileAs>CompileAsCppModule</CompileAs>
+    </ClCompile>
+"#
+			);
+		}
+		ret += "  </ItemGroup>\n";
+	}
 	if !sources.nasm.is_empty() {
 		ret += &item_group_tag;
 		for src in &sources.nasm {
@@ -232,6 +252,7 @@ fn cl_compile(
 	defines: &[String],
 	opts: &Options,
 	sources: &Sources,
+	uses_cpp_modules: bool,
 ) -> String {
 	let mut ret = "    <ClCompile>\n".to_owned();
 
@@ -246,11 +267,14 @@ fn cl_compile(
 			ret += "</LanguageStandard_C>\n";
 		}
 	}
-	if !sources.cpp.is_empty() {
+	if !sources.cpp.is_empty() || !sources.cppm.is_empty() {
 		if let Some(cpp_std) = &opts.cpp_standard {
 			ret += "      <LanguageStandard>";
 			ret += cpp_std.as_str();
 			ret += "</LanguageStandard>\n";
+		}
+		if uses_cpp_modules && !profile.cl_compile.contains_key("ScanSourceForModuleDependencies") {
+			ret += "      <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>\n";
 		}
 	}
 
@@ -348,9 +372,10 @@ impl Msvc {
 			Some(x) => match x.as_str() {
 				"11" => Some(CStd::C11),
 				"17" => Some(CStd::C17),
+				"23" => Some(CStd::C23),
 				_ => {
 					return Err(format!(
-						"Unrecognized value for option for \"c_standard\": \"{x}\". Accepted values are \"17\", \"11\"",
+						"Unrecognized value for option for \"c_standard\": \"{x}\". Accepted values are \"23\", \"17\", \"11\"",
 					));
 				}
 			},
@@ -362,9 +387,10 @@ impl Msvc {
 				"14" => Some(CppStd::Cpp14),
 				"17" => Some(CppStd::Cpp17),
 				"20" => Some(CppStd::Cpp20),
+				"23" => Some(CppStd::Cpp23),
 				_ => {
 					return Err(format!(
-						"Unrecognized value for option for \"cpp_standard\": \"{x}\". Accepted values are \"20\", \"17\", \"14\", \"11\"",
+						"Unrecognized value for option for \"cpp_standard\": \"{x}\". Accepted values are \"23\", \"20\", \"17\", \"14\", \"11\"",
 					));
 				}
 			},
@@ -626,13 +652,13 @@ fn make_vcxproj(
 ) -> Result<VsProject, String> {
 	let target_name = &target_data.name;
 	let sources = &target_data.sources;
-	if !sources.cppm.is_empty() {
-		return Err(format!("C++20 modules are not supported by the MSVC generator in target: {}", target_name));
-	}
 
 	log::debug!("make_vcxproj: {target_name}");
 
-	const PLATFORM_TOOLSET: &str = "v143";
+	let mut seen_links = HashSet::new();
+	let mut resolved_refs = ResolvedReferences::default();
+	add_project_references(&target_data.direct_links, proj_opts, targets, &mut seen_links, &mut resolved_refs)?;
+
 	let target_guid = Uuid::new_v4().to_string().to_ascii_uppercase();
 	let mut out_str = r#"<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -667,9 +693,11 @@ fn make_vcxproj(
 			out_str += &format!(
 				r#"  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='{profile_name}|{platform}'" Label="Configuration">
     <ConfigurationType>{configuration_type}</ConfigurationType>
-    <PlatformToolset>{PLATFORM_TOOLSET}</PlatformToolset>
 "#
 			);
+			if !profile_cfg.vcxproj.property_group.contains_key("PlatformToolset") {
+				out_str += "    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>\n";
+			}
 			if let Some(out) = &target_data.output_name {
 				out_str += &format!("    <TargetName>{out}</TargetName>\n");
 			}
@@ -689,6 +717,7 @@ fn make_vcxproj(
 	let mut item_definition_groups = Vec::new();
 	let mut item_groups = Vec::new();
 	let mut has_nasm = !sources.nasm.is_empty();
+	let mut has_own_modules = !sources.cppm.is_empty();
 	for platform in &proj_opts.msvc_platforms {
 		let generator_vars = if let Some(gen_func) = &target_data.generator_vars {
 			let target_triple = map_platform_to_target_triple(platform)?;
@@ -701,11 +730,10 @@ fn make_vcxproj(
 			StarGeneratorVars::default()
 		};
 		let generator_sources = Sources::from_slice(&generator_vars.sources, &project_info.path)?;
-		if !generator_sources.cppm.is_empty() {
-			return Err(format!("C++20 modules are not supported by the MSVC generator in target: {}", target_name));
-		}
 		has_nasm |= !generator_sources.nasm.is_empty();
+		has_own_modules |= !generator_sources.cppm.is_empty();
 		let sources_gen = sources.extended_with(&generator_sources);
+		let uses_cpp_modules = !sources_gen.cppm.is_empty() || resolved_refs.has_module_deps;
 		let includes_gen = target_data
 			.includes
 			.clone()
@@ -748,6 +776,7 @@ fn make_vcxproj(
 				&includes_gen,
 				&defines_gen,
 				&proj_opts.opts,
+				uses_cpp_modules,
 				dynamic_import_settings.as_ref(),
 			)?);
 		}
@@ -757,6 +786,7 @@ fn make_vcxproj(
 	let item_definition_groups = item_definition_groups;
 	let item_groups = item_groups;
 	let has_nasm = has_nasm;
+	let has_own_modules = has_own_modules;
 
 	if has_nasm {
 		out_str += r#"    <Import Project="..\..\nasm.props" />
@@ -778,6 +808,45 @@ fn make_vcxproj(
 	}
 
 	out_str += "  <PropertyGroup Label=\"UserMacros\" />\n";
+
+	let default_enable_std_modules = (!resolved_refs.uses_std_modules).then_some("false");
+	let default_all_bmis_public = if configuration_type == "DynamicLibrary" && has_own_modules {
+		// MSBuild defaults AllProjectBMIsArePublic to false for DynamicLibrary projects.
+		// Enabling it allows downstream ProjectReferences to import this DLL's module interfaces.
+		Some("true")
+	} else if configuration_type == "StaticLibrary" && !has_own_modules && resolved_refs.uses_std_modules {
+		// A static library without its own module units should not export std.ixx.ifc as a public BMI.
+		Some("false")
+	} else {
+		None
+	};
+	let mut module_props = String::new();
+	for (prop_name, default_val) in [
+		("EnableStdModules", default_enable_std_modules),
+		("AllProjectBMIsArePublic", default_all_bmis_public),
+	] {
+		let Some(val) = default_val else { continue };
+		let any_profile_overrides = proj_opts
+			.profiles
+			.values()
+			.any(|p| p.vcxproj.property_group.contains_key(prop_name));
+		if !any_profile_overrides {
+			module_props += &format!("    <{prop_name}>{val}</{prop_name}>\n");
+		} else {
+			for (profile_name, profile_cfg) in &proj_opts.profiles {
+				if !profile_cfg.vcxproj.property_group.contains_key(prop_name) {
+					module_props += &format!(
+						"    <{prop_name} Condition=\"'$(Configuration)'=='{profile_name}'\">{val}</{prop_name}>\n"
+					);
+				}
+			}
+		}
+	}
+	if !module_props.is_empty() {
+		out_str += "  <PropertyGroup>\n";
+		out_str += &module_props;
+		out_str += "  </PropertyGroup>\n";
+	}
 
 	for item in item_definition_groups {
 		out_str += &item;
@@ -801,6 +870,19 @@ fn make_vcxproj(
 		}
 		out_str += "  </ItemGroup>\n";
 	}
+	if !sources.cppm.is_empty() {
+		out_str += "  <ItemGroup>\n";
+		for src in &sources.cppm {
+			let input = input_path(&src.full, &project_info.path);
+			out_str += &format!(
+				r#"    <ClCompile Include="{input}">
+      <CompileAs>CompileAsCppModule</CompileAs>
+    </ClCompile>
+"#
+			);
+		}
+		out_str += "  </ItemGroup>\n";
+	}
 	if !sources.nasm.is_empty() {
 		out_str += "  <ItemGroup>\n";
 		for src in &sources.nasm {
@@ -810,10 +892,9 @@ fn make_vcxproj(
 		out_str += "  </ItemGroup>\n";
 	}
 
-	let mut dependencies = Vec::new();
-	if !target_data.direct_links.is_empty() {
+	if !resolved_refs.xml.is_empty() {
 		out_str += "  <ItemGroup>\n";
-		out_str += &add_project_references(&target_data.direct_links, proj_opts, targets, &mut dependencies)?;
+		out_str += &resolved_refs.xml;
 		out_str += "  </ItemGroup>\n";
 	}
 	out_str += r#"  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
@@ -834,8 +915,9 @@ fn make_vcxproj(
 		name: target_name.to_owned(),
 		guid: target_guid,
 		vcxproj_path,
-		dependencies,
+		dependencies: resolved_refs.dependencies,
 		has_nasm,
+		exposes_modules: configuration_type != "Application" && has_own_modules,
 	};
 
 	if let Err(e) = fs::create_dir_all(vcxproj_pathbuf_abs.parent().unwrap()) {
@@ -845,21 +927,57 @@ fn make_vcxproj(
 	Ok(vsproj)
 }
 
+#[derive(Default)]
+struct ResolvedReferences {
+	xml: String,
+	dependencies: Vec<VsProject>,
+	has_module_deps: bool,
+	uses_std_modules: bool,
+}
+
 fn add_project_references(
-	project_links: &Vec<LinkPtr>,
+	project_links: &[LinkPtr],
 	proj_opts: &VcxprojOpts,
 	targets: &mut TargetProjects,
-	dependencies: &mut Vec<VsProject>,
-) -> Result<String, String> {
+	seen: &mut HashSet<LinkPtr>,
+	resolved: &mut ResolvedReferences,
+) -> Result<(), String> {
 	log::debug!("add_project_references() {}", project_links.len());
-	let mut out_str = String::new();
 	for link in project_links {
+		if !seen.insert(link.clone()) {
+			continue;
+		}
 		log::debug!("   link: {}", link.name());
-		let mut add_dependency = |proj_ref: &VsProject| {
+		let proj_ref = match link {
+			LinkPtr::Static(static_lib) => Some(match targets.get(&as_key(static_lib)) {
+				Some(x) => x.clone(),
+				None => add_static_lib(static_lib, proj_opts, targets)?,
+			}),
+			LinkPtr::Object(obj_lib) => Some(match targets.get(&as_key(obj_lib)) {
+				Some(x) => x.clone(),
+				None => add_object_lib(obj_lib, proj_opts, targets)?,
+			}),
+			LinkPtr::Shared(shared_lib) => Some(match targets.get(&as_key(shared_lib)) {
+				Some(x) => x.clone(),
+				None => add_shared_lib(shared_lib, proj_opts, targets)?,
+			}),
+			LinkPtr::Interface(_) => None,
+			// TODO: Emit per-configuration imported library properties here when Catapult supports
+			// Common Package Specification (CPS) imported libraries.
+			LinkPtr::Imported(lib) => match lib.origin {
+				ImportedOrigin::StdModule(_) => {
+					resolved.uses_std_modules = true;
+					resolved.has_module_deps = true;
+					None
+				}
+			},
+		};
+		if let Some(proj_ref) = proj_ref {
 			log::debug!("   add_dependency() {}", proj_ref.name);
-			dependencies.push(proj_ref.clone());
+			resolved.has_module_deps |= proj_ref.exposes_modules;
+			resolved.dependencies.push(proj_ref.clone());
 			let proj_ref_include = proj_opts.build_dir.join(&proj_ref.vcxproj_path);
-			out_str += &format!(
+			resolved.xml += &format!(
 				r#"    <ProjectReference Include="{}">
       <Project>{{{}}}</Project>
       <Name>{}</Name>
@@ -871,55 +989,12 @@ fn add_project_references(
 				proj_ref.guid,
 				link.name()
 			);
-		};
-		log::debug!("   match link: {}", link.name());
-		match link {
-			LinkPtr::Static(static_lib) => {
-				let proj_ref = match targets.get(&as_key(static_lib)) {
-					Some(x) => x,
-					None => {
-						add_static_lib(static_lib, proj_opts, targets)?;
-						targets.get(&as_key(static_lib)).unwrap()
-					}
-				};
-				add_dependency(proj_ref);
-			}
-			LinkPtr::Object(obj_lib) => {
-				let proj_ref = match targets.get(&as_key(obj_lib)) {
-					Some(x) => x,
-					None => {
-						add_object_lib(obj_lib, proj_opts, targets)?;
-						targets.get(&as_key(obj_lib)).unwrap()
-					}
-				};
-				add_dependency(proj_ref);
-			}
-			LinkPtr::Interface(_) => {
-				out_str += &add_project_references(&link.public_links(), proj_opts, targets, dependencies)?;
-			}
-			LinkPtr::Shared(shared_lib) => {
-				let proj_ref = match targets.get(&as_key(shared_lib)) {
-					Some(x) => x,
-					None => {
-						add_shared_lib(shared_lib, proj_opts, targets)?;
-						targets.get(&as_key(shared_lib)).unwrap()
-					}
-				};
-				add_dependency(proj_ref);
-			}
-			// TODO: Emit per-configuration imported library properties here when Catapult supports
-			// Common Package Specification (CPS) imported libraries.
-			LinkPtr::Imported(lib) => match lib.origin {
-				ImportedOrigin::StdModule(_) => {
-					return Err(format!(
-						"C++ standard library modules are not supported by the MSVC generator: {}",
-						lib.name
-					));
-				}
-			},
 		}
+		// MSBuild's GetProjectInfoForReference only inspects direct ProjectReferences, so propagate
+		// public dependencies to consumers for both linking and C++20 module BMI visibility.
+		add_project_references(&link.public_links(), proj_opts, targets, seen, resolved)?;
 	}
-	Ok(out_str)
+	Ok(())
 }
 
 fn write_file(filepath: &Path, content: &str) -> Result<(), String> {
@@ -965,5 +1040,205 @@ fn map_platform_to_nasm_format(platform: &str) -> Result<&'static str, String> {
 			"Unknown platform: {platform}. Known platforms are {}",
 			platform_target.map(|x| format!("\"{}\"", x.0)).join(", ")
 		)),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		executable::Executable,
+		imported_library::{ImportedLibrary, StdModule},
+		misc::SourcePath,
+		toolchain::Profile,
+	};
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	struct TempDir(PathBuf);
+
+	impl TempDir {
+		fn new(prefix: &str) -> Self {
+			static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+			let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+			let path =
+				std::env::temp_dir().join(format!("catapult_msvc_test_{}_{}_{}", prefix, std::process::id(), id));
+			fs::create_dir_all(&path).unwrap();
+			Self(path)
+		}
+	}
+
+	impl Drop for TempDir {
+		fn drop(&mut self) {
+			// Ignore cleanup failures so test panic details remain visible.
+			let _ = fs::remove_dir_all(&self.0);
+		}
+	}
+
+	fn src(name: &str) -> SourcePath {
+		SourcePath { full: PathBuf::from(name), name: name.to_owned() }
+	}
+
+	fn test_toolchain(profile_name: &str, vcxproj: VcxprojProfile) -> Toolchain {
+		let mut profiles = BTreeMap::new();
+		profiles.insert(profile_name.to_owned(), Profile { vcxproj: Some(vcxproj), ..Default::default() });
+		Toolchain {
+			msvc_platforms: vec!["x64".to_owned()],
+			profile: profiles,
+			..Default::default()
+		}
+	}
+
+	#[test]
+	fn generates_cpp_modules_and_std_modules_projects() {
+		let build_dir = TempDir::new("modules");
+		let std_std = LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Std));
+		let std_compat = LinkPtr::Imported(ImportedLibrary::std_target(StdModule::Compat));
+
+		let project = Arc::new_cyclic(|weak| {
+			let mod_only = LinkPtr::Static(Arc::new(StaticLibrary {
+				parent_project: weak.clone(),
+				name: "mod_only".to_owned(),
+				sources: Sources { cppm: vec![src("mod_only.cppm")], ..Default::default() },
+				link_private: vec![std_std.clone()],
+				..Default::default()
+			}));
+			let priv_std = LinkPtr::Static(Arc::new(StaticLibrary {
+				parent_project: weak.clone(),
+				name: "priv_std".to_owned(),
+				sources: Sources { cpp: vec![src("priv_std.cpp")], ..Default::default() },
+				link_private: vec![std_std.clone()],
+				..Default::default()
+			}));
+			let plain_c = LinkPtr::Static(Arc::new(StaticLibrary {
+				parent_project: weak.clone(),
+				name: "plain_c".to_owned(),
+				sources: Sources { c: vec![src("plain.c")], ..Default::default() },
+				..Default::default()
+			}));
+			let wrapper = LinkPtr::Static(Arc::new(StaticLibrary {
+				parent_project: weak.clone(),
+				name: "wrapper".to_owned(),
+				sources: Sources { cpp: vec![src("wrapper.cpp")], ..Default::default() },
+				link_public: vec![mod_only.clone()],
+				link_private: vec![priv_std.clone()],
+				..Default::default()
+			}));
+			let dll = LinkPtr::Shared(Arc::new(SharedLibrary {
+				parent_project: weak.clone(),
+				name: "dll".to_owned(),
+				sources: Sources {
+					cppm: vec![src("dll.cppm")],
+					cpp: vec![src("dll.cpp")],
+					..Default::default()
+				},
+				link_public: vec![mod_only.clone()],
+				link_private: vec![priv_std.clone()],
+				..Default::default()
+			}));
+			let app = Arc::new(Executable {
+				parent_project: weak.clone(),
+				name: "app".to_owned(),
+				sources: Sources { cpp: vec![src("main.cpp")], ..Default::default() },
+				links: vec![std_compat.clone(), dll.clone(), wrapper.clone(), plain_c.clone()],
+				..Default::default()
+			});
+			Project {
+				info: Arc::new(ProjectInfo { name: "proj".to_owned(), path: PathBuf::from("src_root") }),
+				dependencies: Vec::new(),
+				executables: vec![app],
+				link_targets: vec![mod_only, priv_std, plain_c, wrapper, dll],
+			}
+		});
+
+		let mut custom_props = BTreeMap::new();
+		custom_props.insert("PlatformToolset".to_owned(), "v145".to_owned());
+		custom_props.insert("EnableStdModules".to_owned(), "true".to_owned());
+		custom_props.insert("AllProjectBMIsArePublic".to_owned(), "false".to_owned());
+		let mut custom_cl = BTreeMap::new();
+		custom_cl.insert("ScanSourceForModuleDependencies".to_owned(), "false".to_owned());
+
+		let mut toolchain = test_toolchain("Debug", VcxprojProfile::default());
+		toolchain.profile.insert(
+			"Custom".to_owned(),
+			Profile {
+				vcxproj: Some(VcxprojProfile {
+					property_group: custom_props,
+					cl_compile: custom_cl,
+					..Default::default()
+				}),
+				..Default::default()
+			},
+		);
+		let global_opts = GlobalOptions {
+			c_standard: Some("23".to_owned()),
+			cpp_standard: Some("23".to_owned()),
+			position_independent_code: None,
+		};
+
+		Msvc::generate(project, &build_dir.0, toolchain, global_opts).unwrap();
+
+		let read_vcxproj = |name: &str| {
+			fs::read_to_string(build_dir.0.join("proj").join(name).join(format!("{name}.vcxproj"))).unwrap()
+		};
+
+		let mod_only_xml = read_vcxproj("mod_only");
+		assert!(mod_only_xml.contains("<CompileAs>CompileAsCppModule</CompileAs>"));
+		assert!(mod_only_xml.contains("<LanguageStandard>stdcpp23</LanguageStandard>"));
+		assert!(mod_only_xml.contains("<ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>"));
+		assert!(!mod_only_xml.contains("<EnableStdModules>false</EnableStdModules>"));
+		// The Debug profile uses $(DefaultPlatformToolset). The Custom profile overrides it without duplicating the element.
+		assert_eq!(mod_only_xml.matches("<PlatformToolset>").count(), 2);
+		assert!(mod_only_xml.contains("<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>"));
+		assert!(mod_only_xml.contains("<PlatformToolset>v145</PlatformToolset>"));
+		assert_eq!(mod_only_xml.matches("<ScanSourceForModuleDependencies>").count(), 2);
+		assert!(mod_only_xml.contains("<ScanSourceForModuleDependencies>false</ScanSourceForModuleDependencies>"));
+
+		let priv_std_xml = read_vcxproj("priv_std");
+		assert!(priv_std_xml.contains(
+			"<AllProjectBMIsArePublic Condition=\"'$(Configuration)'=='Debug'\">false</AllProjectBMIsArePublic>"
+		));
+		assert!(
+			!priv_std_xml
+				.contains("<EnableStdModules Condition=\"'$(Configuration)'=='Debug'\">false</EnableStdModules>")
+		);
+
+		let plain_c_xml = read_vcxproj("plain_c");
+		assert!(plain_c_xml.contains("<LanguageStandard_C>stdclatest</LanguageStandard_C>"));
+		assert!(
+			plain_c_xml
+				.contains("<EnableStdModules Condition=\"'$(Configuration)'=='Debug'\">false</EnableStdModules>")
+		);
+		assert!(!plain_c_xml.contains("<EnableStdModules Condition=\"'$(Configuration)'=='Custom'\">"));
+		assert!(!plain_c_xml.contains("<ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>"));
+
+		let dll_xml = read_vcxproj("dll");
+		assert!(dll_xml.contains(
+			"<AllProjectBMIsArePublic Condition=\"'$(Configuration)'=='Debug'\">true</AllProjectBMIsArePublic>"
+		));
+		assert!(!dll_xml.contains("<AllProjectBMIsArePublic Condition=\"'$(Configuration)'=='Custom'\">"));
+		assert!(
+			dll_xml.contains("<EnableStdModules Condition=\"'$(Configuration)'=='Debug'\">false</EnableStdModules>")
+		);
+		assert!(dll_xml.contains("<CompileAs>CompileAsCppModule</CompileAs>"));
+
+		let wrapper_xml = read_vcxproj("wrapper");
+		assert!(wrapper_xml.contains("<ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>"));
+		assert!(
+			wrapper_xml
+				.contains("<EnableStdModules Condition=\"'$(Configuration)'=='Debug'\">false</EnableStdModules>")
+		);
+
+		let app_xml = read_vcxproj("app");
+		assert!(app_xml.contains("<ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>"));
+		assert!(
+			!app_xml.contains("<EnableStdModules Condition=\"'$(Configuration)'=='Debug'\">false</EnableStdModules>")
+		);
+		assert!(!app_xml.contains(
+			"<AllProjectBMIsArePublic Condition=\"'$(Configuration)'=='Debug'\">true</AllProjectBMIsArePublic>"
+		));
+		// The app target does not list mod_only directly.
+		// It receives mod_only transitively from both dll and wrapper and deduplicates the reference.
+		assert_eq!(app_xml.matches("<Name>mod_only</Name>").count(), 1);
+		assert!(!app_xml.contains("<Name>priv_std</Name>"));
 	}
 }

@@ -296,6 +296,30 @@ jobs:
       - run: tree /f build
       - run: ./build/x64/Release/myexe.exe abc def
 
+      - run: >
+          ./target/debug/catapult generate
+          --source-dir test_data/test_02
+          --build-dir build_test02
+          --generator MSVC
+          --toolchain test_data/toolchain_msvc.toml
+      - run: tree /f build_test02
+
+      - shell: cmd
+        run: >
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          && MSBuild build_test02/test_two.sln -property:Configuration=Debug;Platform=x64
+      - run: tree /f build_test02
+      - run: ./build_test02/x64/Debug/myexe.exe abc def
+      - run: ./build_test02/x64/Debug/mytest.exe
+
+      - shell: cmd
+        run: >
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          && MSBuild build_test02/test_two.sln -property:Configuration=Release;Platform=x64
+      - run: tree /f build_test02
+      - run: ./build_test02/x64/Release/myexe.exe abc def
+      - run: ./build_test02/x64/Release/mytest.exe
+
   windows-ninja-clang:
     name: Build and Run (Windows / Ninja / Clang)
     runs-on: windows-latest
