@@ -23,6 +23,15 @@ In `src/generator/ninja.rs`, `compile_target_sources` enters the two-phase Ninja
 - **Restat preservation**: `StagedFiles` writes temporary files and skips replacing unchanged `.dd` and `.modmap` files. That behavior allows Ninja's `restat = 1` rule to prune unnecessary downstream rebuilds.
 - **Standard library modules (`import std`)**: `StdModuleNamespace` (`src/starlark_api.rs`) exposes `std.std` and `std.compat`, and `std.compat` publicly requires `std.std`. In Ninja, `add_imported_lib_target` probes the C++ compiler once per generation via `Compiler::std_module_sources()` (`state.std_module_units`), parses the compiler's P3286 or MSVC STL manifest via `parse_std_modules_json`, and writes build outputs under `<build_dir>/std/<target>.dir/<logical_name>.*`.
 
+## Visual Studio (MSVC) Generator Architecture
+
+In `src/generator/msvc.rs`, MSBuild drives scanning, BMI compilation, and cross-project BMI resolution natively:
+
+- **Module units**: `.cppm` and `.ixx` sources emit `<ClCompile Include="..."><CompileAs>CompileAsCppModule</CompileAs></ClCompile>` (including under `generator_vars`). Module implementation units and consumers remain regular `.cpp` items.
+- **Scanning**: Targets that own `.cppm` sources or link a target exposing modules (including `std.std` or `std.compat`) emit `<ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>` unless overridden in `profile.vcxproj.cl_compile`.
+- **BMI visibility and `ProjectReference` propagation**: `DynamicLibrary` targets with `.cppm` sources emit `<AllProjectBMIsArePublic>true</AllProjectBMIsArePublic>` because MSBuild defaults that property to `false` for DLLs. `add_project_references` propagates each dependency's `public_links()` recursively (deduplicated) so consumers see public module BMIs; `link_private` is not propagated, while MSBuild follows transitive `.ifc` references automatically when a public module interface imports a private dependency.
+- **Standard library modules (`import std`)**: Targets that do not link `std.std` or `std.compat` emit `<EnableStdModules>false</EnableStdModules>`. Targets that link either rely on MSBuild's built-in `ComputeStdModulesCompileInputs` (which loads both `std.ixx` and `std.compat.ixx` from `modules.json`). Static libraries that consume `std` modules without owning `.cppm` sources emit `<AllProjectBMIsArePublic>false</AllProjectBMIsArePublic>` so they do not export `std.ixx.ifc`. Libraries that both own `.cppm` sources and consume `std` modules privately still export `std.ixx.ifc` to direct consumers because MSBuild collects all `CompileAsCppModule` items when `AllProjectBMIsArePublic` is `true`.
+
 ## Platform and CI Quirks
 
 - **Ubuntu `clang-tools`**: Ubuntu does not install an unversioned `/usr/bin/clang-scan-deps` symlink. CI appends the resolved `clang++` binary directory to `PATH`.
